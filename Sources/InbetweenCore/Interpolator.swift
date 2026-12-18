@@ -1,0 +1,321 @@
+import AVFoundation
+import CoreMedia
+import VideoToolbox
+
+// MARK: - Options
+
+public enum OutputCodec: String, CaseIterable {
+    case hevc = "HEVC"
+    case h264 = "H.264"
+    case proRes422 = "ProRes 422"
+
+    public var avCodec: AVVideoCodecType {
+        switch self {
+        case .hevc: return AVVideoCodecType.hevc
+        case .h264: return AVVideoCodecType.h264
+        case .proRes422: return AVVideoCodecType.proRes422
+        }
+    }
+    public var acceptsQuality: Bool { self != .proRes422 }
+}
+
+public struct InterpolationOptions {
+    public var multiplier: Int = 2
+    public var prioritizeQuality: Bool = true
+    public var codec: OutputCodec = .hevc
+    public var quality: Double = 0.85          // 0.4 ... 1.0, ignored for ProRes
+
+    public init(multiplier: Int = 2, prioritizeQuality: Bool = true,
+                codec: OutputCodec = .hevc, quality: Double = 0.85) {
+        self.multiplier = multiplier
+        self.prioritizeQuality = prioritizeQuality
+        self.codec = codec
+        self.quality = quality
+    }
+
+    public static let multiplierRange = 2...4
+    public static let qualityRange = 0.4...1.0
+}
+
+// MARK: - Report
+
+public struct InterpolationReport {
+    public init() {}
+    public var sourceFrames: Int = 0
+    public var outputFrames: Int = 0
+    public var generatedFrames: Int = 0
+    public var expectedFrames: Int = 0
+    public var droppedFrames: Int = 0
+    public var audioSamples: Int = 0
+    public var outputSizeBytes: Int = 0
+    public var durationSeconds: Double = 0
+    public var elapsedSeconds: Double = 0
+    public var warnings: [String] = []
+
+    public var isClean: Bool { droppedFrames == 0 }
+    public var headline: String {
+        "\(sourceFrames) → \(outputFrames) frames" + (isClean ? "" : " · \(droppedFrames) dropped")
+    }
+}
+
+// MARK: - Errors
+
+public enum InterpolationError: LocalizedError {
+    case unsupported
+    case noVideoTrack
+    case badConfiguration(String)
+    case invalidInput(String)
+    case writerFailed(String)
+    case appendFailed(String)
+    case cancelled
+
+    public var message: String { errorDescription ?? "unknown error" }
+
+    public var errorDescription: String? {
+        switch self {
+        case .unsupported: return "Frame-rate conversion isn't supported on this Mac."
+        case .noVideoTrack: return "That file has no video track."
+        case .badConfiguration(let m): return "Couldn't configure the processor: \(m)"
+        case .invalidInput(let m): return "Can't interpolate this file: \(m)"
+        case .writerFailed(let m): return "Export failed: \(m)"
+        case .appendFailed(let m): return "A frame was rejected by the writer: \(m)"
+        case .cancelled: return "Interpolation cancelled."
+        }
+    }
+}
+
+// MARK: - Engine
+
+public final class Interpolator {
+    public init() {}
+
+    /// AVAssetWriter quantises presentation timestamps onto this grid; see
+    /// SourceProbe.writerGrid. Emitting on the same grid avoids the writer
+    /// re-rounding our timestamps independently.
+    private let grid: CMTimeScale = 600
+
+    public func run(input: URL,
+                    output: URL,
+                    options: InterpolationOptions,
+                    progress: (Double) -> Void) async throws -> InterpolationReport {
+        let started = Date()
+
+        guard VTFrameRateConversionConfiguration.isSupported else { throw InterpolationError.unsupported }
+
+        // MARK: Source
+        let asset = AVURLAsset(url: input)
+        guard let vTrack = try await asset.loadTracks(withMediaType: .video).first else {
+            throw InterpolationError.noVideoTrack
+        }
+        let aTrack = try await asset.loadTracks(withMediaType: .audio).first
+        let size = try await vTrack.load(.naturalSize)
+        let transform = try await vTrack.load(.preferredTransform)
+        let duration = try await asset.load(.duration)
+        let width = Int(size.width.rounded()), height = Int(size.height.rounded())
+
+        // MARK: Validate before doing any work
+        let analysis = try await SourceProbe.analyse(input)
+        let issues = SourceProbe.validate(analysis, multiplier: options.multiplier, codec: options.codec)
+        let blockers = issues.filter { $0.severity == .blocker }.map { $0.message }
+        if !blockers.isEmpty { throw InterpolationError.invalidInput(blockers.joined(separator: "\n")) }
+
+        var report = InterpolationReport()
+        report.durationSeconds = duration.seconds
+        report.warnings = issues.filter { $0.severity == .warning }.map { $0.message }
+
+        // MARK: Processor
+        guard let config = VTFrameRateConversionConfiguration(
+            frameWidth: width,
+            frameHeight: height,
+            usePrecomputedFlow: false,
+            qualityPrioritization: options.prioritizeQuality ? .quality : .normal,
+            revision: VTFrameRateConversionConfiguration.defaultRevision
+        ) else {
+            throw InterpolationError.badConfiguration("\(width)×\(height) is outside the supported frame size range.")
+        }
+
+        let processor = VTFrameProcessor()
+        try processor.startSession(configuration: config)
+        defer { processor.endSession() }
+
+        let attrs = config.sourcePixelBufferAttributes
+        let fmtValue = attrs[kCVPixelBufferPixelFormatTypeKey as String]
+        let pixelFormat: OSType =
+            (fmtValue as? [OSType])?.first ??
+            (fmtValue as? OSType) ??
+            kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+
+        var poolOut: CVPixelBufferPool?
+        CVPixelBufferPoolCreate(nil, nil, config.destinationPixelBufferAttributes as CFDictionary, &poolOut)
+        guard let pool = poolOut else { throw InterpolationError.badConfiguration("Could not create a destination pixel buffer pool.") }
+
+        // MARK: Reader
+        let reader = try AVAssetReader(asset: asset)
+        let vOut = AVAssetReaderTrackOutput(track: vTrack,
+                                           outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: pixelFormat])
+        reader.add(vOut)
+
+        var aOut: AVAssetReaderTrackOutput?
+        if let aTrack {
+            let o = AVAssetReaderTrackOutput(track: aTrack, outputSettings: nil) // pass-through
+            reader.add(o)
+            aOut = o
+        }
+
+        // MARK: Writer
+        if FileManager.default.fileExists(atPath: output.path) {
+            throw InterpolationError.invalidInput("Output \(output.lastPathComponent) already exists. Delete it or choose another name.")
+        }
+        let fileType: AVFileType = output.pathExtension.lowercased() == "mp4" ? .mp4 : .mov
+        let writer = try AVAssetWriter(outputURL: output, fileType: fileType)
+
+        var videoSettings: [String: Any] = [
+            AVVideoCodecKey: options.codec.avCodec,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height
+        ]
+        if options.codec.acceptsQuality {
+            videoSettings[AVVideoCompressionPropertiesKey] = [AVVideoQualityKey: options.quality]
+        }
+
+        let vIn = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
+        vIn.transform = transform
+        vIn.expectsMediaDataInRealTime = false
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: vIn, sourcePixelBufferAttributes: nil)
+        writer.add(vIn)
+
+        var aIn: AVAssetWriterInput?
+        if let aTrack {
+            let fd = try await aTrack.load(.formatDescriptions).first
+            let i = AVAssetWriterInput(mediaType: .audio, outputSettings: nil, sourceFormatHint: fd)
+            i.expectsMediaDataInRealTime = false
+            writer.add(i)
+            aIn = i
+        }
+
+        guard reader.startReading() else { throw InterpolationError.writerFailed(reader.error?.localizedDescription ?? "reader") }
+        guard writer.startWriting() else { throw InterpolationError.writerFailed(writer.error?.localizedDescription ?? "writer") }
+        writer.startSession(atSourceTime: .zero)
+
+        /// Sequential helper: pump the audio track first, then the video. The
+        /// writer muxes by presentation time, so interleaving is not required —
+        /// and doing it in one pass removes the concurrent task that made the
+        /// original implementation hard to reason about.
+        func drainAudio() throws {
+            guard let aOut, let aIn else { return }
+            while let sb = aOut.copyNextSampleBuffer() {
+                if Task.isCancelled { throw InterpolationError.cancelled }
+                try waitForSpace(on: aIn)
+                if !aIn.append(sb) {
+                    report.warnings.append("Audio track could not be written; it was skipped.")
+                    break
+                }
+                report.audioSamples += 1
+            }
+            aIn.markAsFinished()
+        }
+
+        // The writer's queue fills up; readiness comes back once it drains. Without
+        // a ceiling here a stalled writer would hang the job forever instead of
+        // reporting a failure.
+        func waitForSpace(on input: AVAssetWriterInput) throws {
+            var waited = 0.0
+            while !input.isReadyForMoreMediaData {
+                if Task.isCancelled { throw InterpolationError.cancelled }
+                Thread.sleep(forTimeInterval: 0.005)
+                waited += 0.005
+                if waited > 30 {
+                    throw InterpolationError.writerFailed("the writer stopped accepting frames after 30 s")
+                }
+            }
+        }
+
+        var lastTick: Int64 = -1
+        func stamp(_ seconds: Double) -> CMTime {
+            var tick = Int64((seconds * Double(grid)).rounded(.toNearestOrAwayFromZero))
+            if tick <= lastTick { tick = lastTick + 1 }   // timestamps must strictly increase
+            lastTick = tick
+            return CMTimeMake(value: tick, timescale: grid)
+        }
+
+        func append(_ buffer: CVPixelBuffer, at seconds: Double) throws {
+            try waitForSpace(on: vIn)
+            if !adaptor.append(buffer, withPresentationTime: stamp(seconds)) {
+                throw InterpolationError.appendFailed("the writer rejected a frame at \(seconds)s")
+            }
+            report.outputFrames += 1
+        }
+
+        try drainAudio()
+
+        // MARK: Video
+        let mult = max(2, options.multiplier)
+        let phases: [Double] = (1..<mult).map { Double($0) / Double(mult) }
+        var previous: (buffer: CVPixelBuffer, seconds: Double)?
+        var sourceFrames = 0
+
+        while let sb = vOut.copyNextSampleBuffer() {
+            if Task.isCancelled { writer.cancelWriting(); throw InterpolationError.cancelled }
+            guard let current = CMSampleBufferGetImageBuffer(sb) else { continue }
+            let seconds = CMSampleBufferGetPresentationTimeStamp(sb).seconds
+            sourceFrames += 1
+
+            if let prev = previous {
+                try append(prev.buffer, at: prev.seconds)
+
+                let delta = seconds - prev.seconds
+                var destFrames: [VTFrameProcessorFrame] = []
+                for phase in phases {
+                    var pb: CVPixelBuffer?
+                    CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb)
+                    guard let pb, let f = VTFrameProcessorFrame(buffer: pb,
+                                                                presentationTimeStamp: stamp(prev.seconds + delta * phase)) else {
+                        throw InterpolationError.badConfiguration("Could not allocate an interpolated frame.")
+                    }
+                    destFrames.append(f)
+                }
+
+                guard let srcFrame = VTFrameProcessorFrame(buffer: prev.buffer, presentationTimeStamp: stamp(prev.seconds)),
+                      let nextFrame = VTFrameProcessorFrame(buffer: current, presentationTimeStamp: stamp(seconds)) else {
+                    throw InterpolationError.badConfiguration("Could not describe a source frame.")
+                }
+
+                guard let params = VTFrameRateConversionParameters(
+                    sourceFrame: srcFrame,
+                    nextFrame: nextFrame,
+                    opticalFlow: nil,
+                    interpolationPhase: phases.map { Float($0) },
+                    submissionMode: .sequential,
+                    destinationFrames: destFrames
+                ) else {
+                    throw InterpolationError.badConfiguration("Could not build conversion parameters.")
+                }
+
+                try await processor.process(parameters: params)
+
+                for (i, f) in destFrames.enumerated() {
+                    try append(f.buffer, at: prev.seconds + delta * phases[i])
+                }
+            }
+            previous = (current, seconds)
+            progress(min(1, seconds / max(duration.seconds, 0.001)))
+        }
+
+        if let last = previous { try append(last.buffer, at: last.seconds) }
+
+        vIn.markAsFinished()
+        report.sourceFrames = sourceFrames
+        report.expectedFrames = sourceFrames + (mult - 1) * max(0, sourceFrames - 1)
+        report.generatedFrames = report.outputFrames - sourceFrames
+        report.droppedFrames = max(0, report.expectedFrames - report.outputFrames)
+
+        await writer.finishWriting()
+        if writer.status != .completed {
+            throw InterpolationError.writerFailed(writer.error?.localizedDescription ?? "unknown")
+        }
+        report.elapsedSeconds = Date().timeIntervalSince(started)
+        report.outputSizeBytes = (try? FileManager.default.attributesOfItem(atPath: output.path)[.size] as? Int) ?? 0
+        progress(1)
+        return report
+    }
+}

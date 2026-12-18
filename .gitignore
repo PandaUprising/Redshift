@@ -1,0 +1,14 @@
+# Build artefacts
+.build/
+Inbetween.app/
+*.tmp
+
+# macOS noise
+.DS_Store
+AppleScript/
+*.swp
+
+# Local output from runs
+*_2x.mov
+*_3x.mov
+*_4x.mov
