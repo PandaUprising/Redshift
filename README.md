@@ -99,18 +99,29 @@ Sources/InbetweenCore/     the engine — SourceProbe.swift (analysis + validati
 Sources/Inbetween/         the SwiftUI app
 Sources/InbetweenCLI/      the command-line front end
 Tests/InbetweenTests/      the XCTest suite
+Tests/Fixtures/            tiny .mov clips the suite runs against
 Icons/                     the app icon and its iconset
 build.sh                   compile + bundle into Inbetween.app
-scripts/                   make_dmg.sh (packaging) and make_release.py (releases)
+scripts/                   make_dmg.sh (packaging), make_release.py (releases),
+                           make_fixtures.sh (regenerate the test clips)
 ```
 
 ## Releases
 
-Every push to `main` runs GitHub Actions on a macOS runner: it runs the test
-suite, builds `Inbetween.app` with `build.sh`, packages it as `Inbetween.dmg`,
-and publishes a release with a changelog generated from the commits since the
-last release. Pull requests get the same build and tests, plus the `.dmg` as a
-downloadable artifact, but do not publish anything.
+Nothing runs on a plain commit. The build is triggered by hand, from the
+**Actions** tab (select *build* → **Run workflow**), or from the command line:
+
+```bash
+gh workflow run build.yml                      # build only, no release
+gh workflow run build.yml -f publish_release=true   # build + publish a release
+```
+
+The workflow runs the test suite, builds `Inbetween.app` with `build.sh`,
+packages it as `Inbetween.dmg`, uploads the `.dmg` as an artifact, and - only
+when `publish_release` is checked - publishes a release with a changelog
+generated from the commits since the last release. Pushing a tag that starts
+with `v` (e.g. `git tag v1.1 && git push --tags`) runs the same workflow and
+publishes automatically.
 
 Version numbers come from `VERSION` in `build.sh` for the first release
 (`v1.0`); each later release with new commits bumps the patch number
