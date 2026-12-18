@@ -1,11 +1,19 @@
 name: build
 
+# Builds and releases are manual: nothing runs on a plain commit.
+# Trigger from the Actions tab (or `gh workflow run build.yml`), or by
+# pushing a version tag such as v1.1.
 on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Create/update a GitHub release with the dmg"
+        type: boolean
+        default: true
   push:
-    branches: [main]
-  pull_request:
+    tags:
+      - "v*"
 
-# One build at a time, so two pushes never race to create the same release.
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
@@ -31,7 +39,6 @@ jobs:
           name: inbetween-dmg
           path: Inbetween.dmg
 
-      # Only pushes to main publish a release; pull requests just get the artifact.
       - name: Publish a release with an auto changelog
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' || github.event.inputs.publish_release == 'true'
         run: python3 scripts/make_release.py --dmg Inbetween.dmg

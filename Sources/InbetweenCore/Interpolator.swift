@@ -231,9 +231,18 @@ public final class Interpolator {
         }
 
         var lastTick: Int64 = -1
+
+        /// Pure grid conversion - no side effects. Used for the frames handed to
+        /// VideoToolbox, which only needs an accurate time, not an ordered one.
+        func gridTime(_ seconds: Double) -> CMTime {
+            CMTimeMake(value: Int64((seconds * Double(grid)).rounded(.toNearestOrAwayFromZero)), timescale: grid)
+        }
+
+        /// Writer timestamps: rounded to the grid *and* forced strictly increasing.
+        /// Only the frames we actually append advance the cursor.
         func stamp(_ seconds: Double) -> CMTime {
             var tick = Int64((seconds * Double(grid)).rounded(.toNearestOrAwayFromZero))
-            if tick <= lastTick { tick = lastTick + 1 }   // timestamps must strictly increase
+            if tick <= lastTick { tick = lastTick + 1 }
             lastTick = tick
             return CMTimeMake(value: tick, timescale: grid)
         }
@@ -269,14 +278,14 @@ public final class Interpolator {
                     var pb: CVPixelBuffer?
                     CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb)
                     guard let pb, let f = VTFrameProcessorFrame(buffer: pb,
-                                                                presentationTimeStamp: stamp(prev.seconds + delta * phase)) else {
+                                                                presentationTimeStamp: gridTime(prev.seconds + delta * phase)) else {
                         throw InterpolationError.badConfiguration("Could not allocate an interpolated frame.")
                     }
                     destFrames.append(f)
                 }
 
-                guard let srcFrame = VTFrameProcessorFrame(buffer: prev.buffer, presentationTimeStamp: stamp(prev.seconds)),
-                      let nextFrame = VTFrameProcessorFrame(buffer: current, presentationTimeStamp: stamp(seconds)) else {
+                guard let srcFrame = VTFrameProcessorFrame(buffer: prev.buffer, presentationTimeStamp: gridTime(prev.seconds)),
+                      let nextFrame = VTFrameProcessorFrame(buffer: current, presentationTimeStamp: gridTime(seconds)) else {
                     throw InterpolationError.badConfiguration("Could not describe a source frame.")
                 }
 
