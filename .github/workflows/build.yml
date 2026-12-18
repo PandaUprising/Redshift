@@ -21,6 +21,8 @@ concurrency:
 jobs:
   build:
     runs-on: macos-26
+    permissions:
+      contents: write   # needed to create the release tag
     steps:
       - uses: actions/checkout@v4
 
@@ -41,4 +43,6 @@ jobs:
 
       - name: Publish a release with an auto changelog
         if: github.event_name == 'push' || github.event.inputs.publish_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python3 scripts/make_release.py --dmg Inbetween.dmg
