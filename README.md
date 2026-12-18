@@ -6,6 +6,8 @@
 
 **Frame-rate interpolation for macOS, straight from the video chip.**
 
+[![build](https://github.com/PandaUprising/InBetween/actions/workflows/build.yml/badge.svg)](https://github.com/PandaUprising/InBetween/actions/workflows/build.yml)
+
 Inbetween smooths a clip into a higher frame rate (2×, 3× or 4×) using Apple's
 VideoToolbox `VTFrameProcessor` frame-rate-conversion pipeline — the same
 technology behind Final Cut Pro's frame interpolation. No model download, no
@@ -99,6 +101,24 @@ Sources/InbetweenCLI/      the command-line front end
 Tests/InbetweenTests/      the XCTest suite
 Icons/                     the app icon and its iconset
 build.sh                   compile + bundle into Inbetween.app
+scripts/                   make_dmg.sh (packaging) and make_release.py (releases)
+```
+
+## Releases
+
+Every push to `main` runs GitHub Actions on a macOS runner: it runs the test
+suite, builds `Inbetween.app` with `build.sh`, packages it as `Inbetween.dmg`,
+and publishes a release with a changelog generated from the commits since the
+last release. Pull requests get the same build and tests, plus the `.dmg` as a
+downloadable artifact, but do not publish anything.
+
+Version numbers come from `VERSION` in `build.sh` for the first release
+(`v1.0`); each later release with new commits bumps the patch number
+automatically. Set `VERSION="1.1"` in `build.sh` when you want a minor bump.
+To preview a release without publishing it:
+
+```bash
+python3 scripts/make_release.py --dmg Inbetween.dmg --dry-run
 ```
 
 ## Things worth knowing about the output

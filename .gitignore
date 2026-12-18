@@ -1,6 +1,8 @@
 # Build artefacts
 .build/
 Inbetween.app/
+Inbetween.dmg
+dist/
 *.tmp
 
 # macOS noise
