@@ -25,13 +25,18 @@ import sys
 
 
 def gh_api(path, method=None, **params):
-    cmd = ["gh", "api", path]
+    """Call the GitHub API. Without a method it is a GET, so params go in the
+    query string; with a method they become body fields."""
+    cmd = ["gh", "api"]
     if method:
-        cmd += ["-X", method]
-    elif params:
-        cmd += ["-X", "POST"]
-    for key, value in params.items():
-        cmd += ["-f", f"{key}={value}"]
+        cmd += ["-X", method, path]
+        for key, value in params.items():
+            cmd += ["-f", f"{key}={value}"]
+    else:
+        if params:
+            query = "&".join(f"{key}={value}" for key, value in params.items())
+            path = f"{path}?{query}"
+        cmd.append(path)
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
         sys.exit(f"gh api {path} failed:\n{result.stderr}")
