@@ -109,13 +109,18 @@ final class InterpolatorTests: XCTestCase {
                        fps: fps, duration: duration, codec: "HEVC", hasAudio: audio)
     }
 
+    func testPresetMultipliersAreTwoFourEight() {
+        XCTAssertEqual(InterpolationOptions.presetMultipliers, [2, 4, 8])
+    }
+
     func testMultiplierRangeIsEnforced() {
-        for m in [2, 3, 4] {
+        // The presets plus every custom factor in range are accepted.
+        for m in [2, 3, 4, 5, 6, 7, 8] {
             XCTAssertTrue(SourceProbe.validate(analysis(fps: 30), multiplier: m, codec: .hevc)
                             .filter { $0.severity == .blocker }.isEmpty,
                           "\(m)x should be accepted")
         }
-        for m in [1, 5, 0, -2] {
+        for m in [1, 9, 0, -2] {
             XCTAssertTrue(SourceProbe.validate(analysis(fps: 30), multiplier: m, codec: .hevc)
                             .contains { $0.severity == .blocker && $0.message.contains("Speed-up factor") },
                           "\(m)x should be rejected")
@@ -171,13 +176,18 @@ final class InterpolatorTests: XCTestCase {
         XCTAssertEqual(r.droppedFrames, 0, "frames were silently dropped")
     }
 
-    func testFrameCountIsExactAt3xAnd4x() async throws {
+    func testFrameCountIsExactAtEverySupportedFactor() async throws {
         try await skipIfUnsupported()
-        let r3 = try await run(try fixture("clip_24_40.mov"), multiplier: 3)
-        XCTAssertEqual(r3.outputFrames, 40 + 2 * 39)
-
-        let r4 = try await run(try fixture("clip_24_40.mov"), multiplier: 4)
-        XCTAssertEqual(r4.outputFrames, 40 + 3 * 39)
+        let src = try fixture("clip_24_20.mov")
+        for m in InterpolationOptions.multiplierRange {
+            let expected = 20 + (m - 1) * 19
+            let r = try await run(src, multiplier: m)
+            XCTAssertEqual(r.sourceFrames, 20)
+            XCTAssertEqual(r.outputFrames, expected,
+                           "\(m)x produced \(r.outputFrames) frames, expected \(expected)")
+            XCTAssertEqual(r.generatedFrames, (m - 1) * 19)
+            XCTAssertEqual(r.droppedFrames, 0)
+        }
     }
 
     func testTimestampsAreStrictlyIncreasing() async throws {
@@ -241,6 +251,23 @@ final class InterpolatorTests: XCTestCase {
             }
         }
         XCTAssertNotNil(FileManager.default.contents(atPath: out.path), "the existing file was clobbered")
+    }
+
+    func testOverwriteFlagReplacesAnExistingFile() async throws {
+        try await skipIfUnsupported()
+        let src = try fixture("clip_30_20.mov")
+        let out = tempDir.appendingPathComponent("replaced.mov")
+        FileManager.default.createFile(atPath: out.path, contents: Data("stale".utf8))
+        let r = try await Interpolator().run(input: src, output: out,
+                                            options: InterpolationOptions(multiplier: 2, overwrite: true)) { _ in }
+        XCTAssertEqual(r.outputFrames, 39)
+        XCTAssertGreaterThan(r.outputSizeBytes, 1000, "the stub file was not replaced by the real clip")
+    }
+
+    func testQualityIsClampedToTheLegalRange() {
+        XCTAssertEqual(InterpolationOptions(quality: 2.0).quality, 1.0)
+        XCTAssertEqual(InterpolationOptions(quality: 0.0).quality, 0.4)
+        XCTAssertEqual(InterpolationOptions(quality: 0.7).quality, 0.7)
     }
 
     func testRejectsBadMultiplierThroughTheEngine() async throws {

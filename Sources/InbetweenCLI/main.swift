@@ -32,7 +32,7 @@ func usage() -> Never {
 
       --input <file>        repeatable; processes each file in turn
       --output <file>       default: <input>.<N>x.mov
-      --multiplier <2|3|4> default 2
+      --multiplier <N>      2, 4 or 8 (anything from 2 to 8 works); default 2
       --codec <hevc|h264|prores422>  default hevc
       --quality <0.4-1.0>  default 0.85 (HEVC/H.264 only)
       --fast                prioritise speed over quality
@@ -55,7 +55,11 @@ while i < raw.count {
     switch token {
     case "--input", "-i": args.inputs.append(next())
     case "--output", "-o": args.output = next()
-    case "--multiplier", "-m": args.multiplier = Int(next()) ?? 2
+    case "--multiplier", "-m":
+        guard let m = Int(next()), InterpolationOptions.multiplierRange.contains(m) else {
+            die("\(token) must be an integer from \(InterpolationOptions.multiplierRange.lowerBound) to \(InterpolationOptions.multiplierRange.upperBound)")
+        }
+        args.multiplier = m
     case "--codec", "-c":
         let v = next().lowercased()
         if v == "prores422" || v == "prores" { args.codec = .proRes422 }
@@ -110,7 +114,8 @@ for path in args.inputs {
     let options = InterpolationOptions(multiplier: args.multiplier,
                                        prioritizeQuality: args.prioritizeQuality,
                                        codec: args.codec,
-                                       quality: args.quality)
+                                       quality: args.quality,
+                                       overwrite: args.overwrite)
 
     var lastShown = -1
     do {

@@ -102,6 +102,13 @@ final class Model: ObservableObject {
         }
     }
 
+    func setMultiplier(_ value: Int) {
+        let clamped = min(max(value, InterpolationOptions.multiplierRange.lowerBound),
+                          InterpolationOptions.multiplierRange.upperBound)
+        multiplier = clamped
+        refreshValidation()
+    }
+
     func refreshValidation() {
         guard let a = analysis else { return }
         issues = SourceProbe.validate(a, multiplier: multiplier, codec: codec)
@@ -126,7 +133,8 @@ final class Model: ObservableObject {
         let options = InterpolationOptions(multiplier: multiplier,
                                           prioritizeQuality: prioritizeQuality,
                                           codec: codec,
-                                          quality: quality)
+                                          quality: quality,
+                                          overwrite: overwrite)
         let engine = Interpolator()
 
         runTask = Task {

@@ -24,17 +24,27 @@ public struct InterpolationOptions {
     public var prioritizeQuality: Bool = true
     public var codec: OutputCodec = .hevc
     public var quality: Double = 0.85          // 0.4 ... 1.0, ignored for ProRes
+    public var overwrite: Bool = false
 
     public init(multiplier: Int = 2, prioritizeQuality: Bool = true,
-                codec: OutputCodec = .hevc, quality: Double = 0.85) {
+                codec: OutputCodec = .hevc, quality: Double = 0.85,
+                overwrite: Bool = false) {
+        // The multiplier is checked by SourceProbe.validate; quality is clamped
+        // here so an out-of-range AVQualityKey can never reach the writer.
         self.multiplier = multiplier
         self.prioritizeQuality = prioritizeQuality
         self.codec = codec
-        self.quality = quality
+        self.quality = min(max(quality, Self.qualityRange.lowerBound), Self.qualityRange.upperBound)
+        self.overwrite = overwrite
     }
 
-    public static let multiplierRange = 2...4
+    /// The advertised presets; any integer in this range is accepted, so a
+    /// custom factor such as 3× or 6× still works.
+    public static let presetMultipliers = [2, 4, 8]
+    public static let multiplierRange = 2...8
     public static let qualityRange = 0.4...1.0
+
+    public var isPreset: Bool { Self.presetMultipliers.contains(multiplier) }
 }
 
 // MARK: - Report
@@ -164,7 +174,11 @@ public final class Interpolator {
 
         // MARK: Writer
         if FileManager.default.fileExists(atPath: output.path) {
-            throw InterpolationError.invalidInput("Output \(output.lastPathComponent) already exists. Delete it or choose another name.")
+            if options.overwrite {
+                try FileManager.default.removeItem(at: output)
+            } else {
+                throw InterpolationError.invalidInput("Output \(output.lastPathComponent) already exists. Delete it or choose another name.")
+            }
         }
         let fileType: AVFileType = output.pathExtension.lowercased() == "mp4" ? .mp4 : .mov
         let writer = try AVAssetWriter(outputURL: output, fileType: fileType)
@@ -204,7 +218,10 @@ public final class Interpolator {
         func drainAudio() throws {
             guard let aOut, let aIn else { return }
             while let sb = aOut.copyNextSampleBuffer() {
-                if Task.isCancelled { throw InterpolationError.cancelled }
+                if Task.isCancelled {
+                    writer.cancelWriting()
+                    throw InterpolationError.cancelled
+                }
                 try waitForSpace(on: aIn)
                 if !aIn.append(sb) {
                     report.warnings.append("Audio track could not be written; it was skipped.")

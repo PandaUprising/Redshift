@@ -56,10 +56,21 @@ struct SetupTab: View {
 
     private var settings: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Picker("Factor", selection: $model.multiplier) {
-                ForEach(2...4, id: \.self) { Text("\($0)×").tag($0) }
+            HStack(spacing: 10) {
+                Picker("Factor", selection: $model.multiplier) {
+                    ForEach(InterpolationOptions.presetMultipliers, id: \.self) { Text("\($0)×").tag($0) }
+                }
+                .pickerStyle(.segmented)
+
+                TextField("custom", text: Binding(
+                    get: { String(model.multiplier) },
+                    set: { model.setMultiplier(Int($0) ?? model.multiplier) }
+                ))
+                .frame(width: 70)
+
+                Text("2–8 · presets 2× 4× 8×")
+                    .font(.caption).foregroundStyle(Color.faint)
             }
-            .pickerStyle(.segmented)
 
             Picker("Priority", selection: $model.prioritizeQuality) {
                 Text("Quality").tag(true)

@@ -72,7 +72,7 @@ public enum SourceProbe {
                               displayHeight: Int(abs(display.height).rounded()),
                               fps: Double(fps),
                               duration: duration.seconds,
-                              codec: codecName(CMFormatDescriptionGetMediaSubType(format!)),
+                              codec: format.map { codecName(CMFormatDescriptionGetMediaSubType($0)) } ?? "unknown",
                               hasAudio: audio != nil)
     }
 

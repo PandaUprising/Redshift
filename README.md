@@ -8,7 +8,8 @@
 
 [![build](https://github.com/PandaUprising/InBetween/actions/workflows/build.yml/badge.svg)](https://github.com/PandaUprising/InBetween/actions/workflows/build.yml)
 
-Inbetween smooths a clip into a higher frame rate (2×, 3× or 4×) using Apple's
+Inbetween smooths a clip into a higher frame rate (2×, 4× or 8× out of the box,
+any factor from 2 to 8 if you type it in) using Apple's
 VideoToolbox `VTFrameProcessor` frame-rate-conversion pipeline — the same
 technology behind Final Cut Pro's frame interpolation. No model download, no
 network access, no cloud: the work runs on the silicon.
@@ -69,7 +70,7 @@ swift build -c release
 |---|---|
 | `--input <file>` | Repeatable. Bare paths also work: `inbetween-cli clip.mp4` |
 | `--output <file>` | Defaults to `<input>.<N>x.mov` |
-| `--multiplier <2\|3\|4>` | Speed-up factor. Default `2` |
+| `--multiplier <N>` | Speed-up factor, 2–8. Presets are 2×, 4× and 8×. Default `2` |
 | `--codec <hevc\|h264\|prores422>` | Default `hevc` |
 | `--quality <0.4-1.0>` | HEVC/H.264 only. Default `0.85` |
 | `--fast` | Trade quality for speed |
@@ -85,7 +86,7 @@ swift test
 ```
 
 The tests generate their own fixtures and drive the real VideoToolbox pipeline,
-so they check the things that actually break: exact frame counts at 2×/3×/4×,
+so they check the things that actually break: exact frame counts at every factor
 monotonically increasing timestamps, audio surviving the round trip, the
 overwrite guard, and cancellation.
 
