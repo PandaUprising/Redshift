@@ -24,10 +24,14 @@ import subprocess
 import sys
 
 
-def gh_api(path, **params):
+def gh_api(path, method=None, **params):
     cmd = ["gh", "api", path]
+    if method:
+        cmd += ["-X", method]
+    elif params:
+        cmd += ["-X", "POST"]
     for key, value in params.items():
-        cmd += ["-f", key, str(value)]
+        cmd += ["-f", f"{key}={value}"]
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
         sys.exit(f"gh api {path} failed:\n{result.stderr}")
@@ -152,7 +156,7 @@ def main():
 
     existing = next((r for r in releases if r["tag_name"] == tag), None)
     if existing:
-        gh_api(f"repos/{args.repo}/releases/{existing['id']}", body=body, name=f"Inbetween {tag}")
+        gh_api(f"repos/{args.repo}/releases/{existing['id']}", method="PUT", body=body, name=f"Inbetween {tag}")
         gh_cli("release", "upload", tag, args.dmg, "--clobber")
         print(f"Updated release {tag} with a new .dmg.")
     else:
