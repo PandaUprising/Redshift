@@ -12,6 +12,7 @@ struct SidebarView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     sourceSection
                     settingsSection
+                    if model.report != nil { resultSection }
                 }
                 .padding(16)
             }
@@ -142,40 +143,28 @@ struct SidebarView: View {
                 if !model.issues.isEmpty { issueList }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                FieldLabel("Codec")
-                Picker("Codec", selection: $model.codec) {
-                    Label("HEVC", systemImage: "film").tag(OutputCodec.hevc)
-                    Label("H.264", systemImage: "film.stack").tag(OutputCodec.h264)
-                    Label("ProRes 422", systemImage: "rectangle.3.group").tag(OutputCodec.proRes422)
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .onChange(of: model.codec) { _, _ in model.refreshValidation() }
-            }
-
-            if model.codec.acceptsQuality {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        FieldLabel("Quality")
-                        Spacer()
-                        Text("\(qualityLabel) · \(Int(model.quality * 100))%")
-                            .font(.caption)
-                            .foregroundStyle(Color.muted)
-                            .monospacedDigit()
-                    }
-                    Slider(value: $model.quality, in: InterpolationOptions.qualityRange)
-                }
-            }
-
             VStack(alignment: .leading, spacing: 6) {
-                FieldLabel("Priority")
-                Picker("Priority", selection: $model.prioritizeQuality) {
-                    Text("Quality").tag(true)
-                    Text("Speed").tag(false)
+                HStack {
+                    FieldLabel("Output")
+                    Spacer()
+                    Picker("Output", selection: $model.codecOverride) {
+                        Text("Same as source").tag(OutputCodec?.none)
+                        Text("HEVC").tag(OutputCodec?.some(.hevc))
+                        Text("H.264").tag(OutputCodec?.some(.h264))
+                        Text("ProRes 422").tag(OutputCodec?.some(.proRes422))
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .font(.caption)
+                    .onChange(of: model.codecOverride) { _, _ in model.refreshValidation() }
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
+                if model.analysis != nil {
+                    Text(model.codecIsFallback
+                         ? "Source codec can't be written — using \(model.outputSummary)"
+                         : "Encoded as \(model.outputSummary)")
+                        .font(.caption)
+                        .foregroundStyle(Color.muted)
+                }
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -244,15 +233,77 @@ struct SidebarView: View {
             .strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
     }
 
-    private var qualityLabel: String {
-        if model.quality < 0.6 { return "Good" }
-        if model.quality < 0.85 { return "High" }
-        return "Max"
-    }
-
     private func abbreviated(_ path: String) -> String {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         return path.hasPrefix(home) ? "~\(path.dropFirst(home.count))" : path
+    }
+
+    // MARK: - Result
+
+    private var resultSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            PanelTitle("Result")
+            if let r = model.report {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(Color.good)
+                    Text(r.headline)
+                        .font(.callout.weight(.semibold))
+                        .monospacedDigit()
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.85)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    factRow("Output", "\(Int(model.outputFPS.rounded())) fps")
+                    factRow("Duration", formatTime(r.durationSeconds))
+                    factRow("Time taken", String(format: "%.1f s", r.elapsedSeconds))
+                    factRow("Size", model.resultSize())
+                    factRow("Codec", model.codec.rawValue)
+                }
+
+                if r.droppedFrames > 0 {
+                    Text("\(r.droppedFrames) frames dropped by the processor")
+                        .font(.caption).foregroundStyle(Color.warn)
+                }
+                if r.audioSamples == 0 && model.analysis?.hasAudio == true {
+                    Text("The source has audio, but no audio was written.")
+                        .font(.caption).foregroundStyle(Color.warn)
+                }
+                ForEach(r.warnings, id: \.self) { warning in
+                    Text(warning)
+                        .font(.caption2)
+                        .foregroundStyle(Color.warn)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Label(model.resultURL?.lastPathComponent ?? "", systemImage: "doc")
+                    .font(.caption)
+                    .foregroundStyle(Color.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                HStack(spacing: 8) {
+                    Button("Save a copy…") { model.saveCopyPanel() }
+                        .font(.caption)
+                    Button("Show in Finder") { model.revealInFinder() }
+                        .font(.caption)
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+    }
+
+    private func factRow(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label).font(.caption).foregroundStyle(Color.muted)
+            Spacer()
+            Text(value).font(.caption.weight(.medium)).monospacedDigit()
+        }
     }
 
     // MARK: - Footer

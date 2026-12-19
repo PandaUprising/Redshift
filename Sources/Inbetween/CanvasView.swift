@@ -100,7 +100,6 @@ struct CanvasView: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: model.error)
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: model.report?.outputFrames)
         .onAppear { attachClock() }
         .onDisappear {
             clock.pause()
@@ -142,14 +141,6 @@ struct CanvasView: View {
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
             }
-            .overlay(alignment: .topTrailing) {
-                if model.report != nil {
-                    ResultCard(model: model)
-                        .frame(width: 248)
-                        .padding(14)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
-                }
-            }
 
             transport
         }
@@ -174,7 +165,7 @@ struct CanvasView: View {
             HStack {
                 Chip("Original · \(Int((model.analysis?.fps ?? 0).rounded())) fps", icon: "play.rectangle")
                 Spacer()
-                if model.resultPlayer != nil && model.report == nil {
+                if model.resultPlayer != nil {
                     Chip("Interpolated · \(Int(model.outputFPS.rounded())) fps", icon: "sparkles")
                 }
             }
@@ -258,14 +249,6 @@ struct CanvasView: View {
                 }
                 .buttonStyle(.borderless)
                 .help("Switch comparison mode")
-
-                if mode == .wipe {
-                    HStack(spacing: 6) {
-                        Text("Before").font(.caption2).foregroundStyle(Color.muted)
-                        Slider(value: $divider, in: 0...1).frame(width: 80)
-                        Text("After").font(.caption2).foregroundStyle(Color.muted)
-                    }
-                }
             }
 
             Toggle(isOn: $clock.loopEnabled) {
@@ -362,75 +345,3 @@ struct TransportButton: ButtonStyle {
     }
 }
 
-// MARK: - Result card
-
-struct ResultCard: View {
-    @ObservedObject var model: Model
-
-    var body: some View {
-        if let r = model.report {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(Color.good)
-                    Text("Finished").font(.headline)
-                    Spacer()
-                }
-                Text(r.headline)
-                    .font(.title3.weight(.semibold))
-                    .monospacedDigit()
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.8)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    factRow("Output", "\(Int(model.outputFPS.rounded())) fps")
-                    factRow("Duration", formatTime(r.durationSeconds))
-                    factRow("Time taken", String(format: "%.1f s", r.elapsedSeconds))
-                    factRow("Size", model.resultSize())
-                    factRow("Codec", model.codec.rawValue)
-                }
-
-                if r.droppedFrames > 0 {
-                    Text("\(r.droppedFrames) frames dropped by the processor")
-                        .font(.caption).foregroundStyle(Color.warn)
-                }
-                if r.audioSamples == 0 && model.analysis?.hasAudio == true {
-                    Text("The source has audio, but no audio was written.")
-                        .font(.caption).foregroundStyle(Color.warn)
-                }
-                ForEach(r.warnings, id: \.self) { warning in
-                    Text(warning)
-                        .font(.caption2)
-                        .foregroundStyle(Color.warn)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Divider().opacity(0.4)
-
-                Text(model.resultURL?.lastPathComponent ?? "")
-                    .font(.caption)
-                    .foregroundStyle(Color.muted)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-
-                HStack(spacing: 8) {
-                    Button("Save a copy…") { model.saveCopyPanel() }
-                        .font(.caption)
-                    Button("Show in Finder") { model.revealInFinder() }
-                        .font(.caption)
-                }
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .glassCard(cornerRadius: 18)
-        }
-    }
-
-    private func factRow(_ label: String, _ value: String) -> some View {
-        HStack {
-            Text(label).font(.caption).foregroundStyle(Color.muted)
-            Spacer()
-            Text(value).font(.caption.weight(.medium)).monospacedDigit()
-        }
-    }
-}

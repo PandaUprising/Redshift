@@ -1,53 +1,46 @@
+<div align="center">
+
+<img src="Icons/Inbetween.iconset/icon_256x256.png" alt="Inbetween icon" width="112" />
+
 # Inbetween
 
-<p align="center">
-  <img src="Icons/Inbetween.iconset/icon_256x256.png" alt="Inbetween icon" width="112" />
-</p>
+**Frame-rate interpolation for macOS, straight from the video chip.**
 
-<p align="center"><strong>Frame-rate interpolation for macOS, straight from the video chip.</strong></p>
+[![Build](https://github.com/PandaUprising/InBetween/actions/workflows/build.yml/badge.svg)](https://github.com/PandaUprising/InBetween/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/PandaUprising/InBetween?display_name=tag)](https://github.com/PandaUprising/InBetween/releases)
+[![Downloads](https://img.shields.io/github/downloads/PandaUprising/InBetween/total)](https://github.com/PandaUprising/InBetween/releases)
+![macOS 15.4+](https://img.shields.io/badge/macOS-15.4%2B-000000?logo=apple)
+![Apple Silicon](https://img.shields.io/badge/arch-arm64-3b6f9f)
+![Swift 6](https://img.shields.io/badge/Swift-6-f05732?logo=swift&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-18-4b8b74)
+[![Licence](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 
-<p align="center">
-  <a href="https://github.com/PandaUprising/InBetween/actions/workflows/build.yml">
-    <img src="https://github.com/PandaUprising/InBetween/actions/workflows/build.yml/badge.svg" alt="build status" />
-  </a>
-  <a href="https://github.com/PandaUprising/InBetween/releases">
-    <img src="https://img.shields.io/github/release/PandaUprising/InBetween.svg" alt="latest release" />
-  </a>
-  <a href="https://github.com/PandaUprising/InBetween/releases">
-    <img src="https://img.shields.io/github/downloads/PandaUprising/InBetween/total.svg" alt="downloads" />
-  </a>
-  <img src="https://img.shields.io/badge/macOS-15.4%2B-d04848.svg" alt="macOS 15.4+" />
-  <img src="https://img.shields.io/badge/arch-arm64-3b6f9f.svg" alt="Apple Silicon" />
-  <img src="https://img.shields.io/badge/Swift-6.0-f05732.svg" alt="Swift 6" />
-  <img src="https://img.shields.io/badge/tests-18-4b8b74.svg" alt="18 tests" />
-  <a href="LICENSE">
-    <img src="https://img.shields.io/badge/licence-MIT-blue.svg" alt="MIT licence" />
-  </a>
-</p>
+</div>
 
-Inbetween smooths a clip into a higher frame rate — **2×, 4× or 8×** out of the
-box, or any factor from 2 to 8 if you type it in — using Apple's VideoToolbox
+Inbetween smooths a clip into a higher frame rate — **2×, 4× or 8×** from the
+presets, or any factor from 2 to 8. It uses Apple's VideoToolbox
 `VTFrameProcessor` frame-rate-conversion pipeline, the same technology behind
-Final Cut Pro's frame interpolation. No model download, no network, no cloud:
-the work runs on the silicon.
+Final Cut Pro's frame interpolation.
+
+No model download. No network. No cloud. The work runs on the silicon.
 
 One engine, two front ends — a SwiftUI app and a CLI for batch jobs.
 
 | | |
 |---|---|
-| **Platform** | macOS 15.4+, arm64 (Apple Silicon) |
-| **Toolchain** | Swift 6.0, Swift 5 language mode |
+| **Platform** | macOS 15.4+ on Apple Silicon |
+| **Toolchain** | Swift 6, Swift 5 language mode |
 | **Dependencies** | none beyond the macOS SDK (`ffmpeg` is optional, for the app icon) |
 | **Licence** | MIT |
 
-**Contents**
+## Contents
 
 - [Quick start](#quick-start)
-- [How it works](#how-it-works)
-- [The GUI](#the-gui)
+- [The app](#the-app)
 - [The CLI](#the-cli)
+- [How it works](#how-it-works)
 - [Tests](#tests)
-- [Layout](#layout)
+- [Project layout](#project-layout)
 - [Releases](#releases)
 - [Things worth knowing about the output](#things-worth-knowing-about-the-output)
 - [Known limits](#known-limits)
@@ -66,42 +59,51 @@ open Inbetween.app
 `build.sh` compiles the package in release mode and wraps the binary into a
 double-clickable `Inbetween.app` bundle.
 
-> [!NOTE]
-> The build is not signed with an Apple developer certificate, so Gatekeeper
-> will ask you to confirm the first launch: right-click → **Open**, or
-> `xattr -dr com.apple.quarantine Inbetween.app`.
+> **First launch:** the build is not signed with an Apple developer
+> certificate, so Gatekeeper will ask you to confirm. Right-click → **Open**,
+> or run `xattr -dr com.apple.quarantine Inbetween.app`.
 
 ---
 
-## How it works
+## The app
 
-1. **Probe** — the source is read with `AVAssetReader`: track dimensions, frame
-   rate, duration, codec. `SourceProbe` flags anything the pipeline can't
-   handle (no video track, out-of-range frame size, a factor outside 2–8)
-   *before* any work starts.
-2. **Convert** — frames stream through
-   `VTFrameRateConversionConfiguration`, which emits `multiplier − 1`
-   interpolated frames between each pair of source frames.
-3. **Write** — the interpolated frames plus the original audio track are muxed
-   out with `AVAssetWriter` as HEVC, H.264 or ProRes.
+Drop a clip on the window, pick a speed-up factor, and press **Interpolate**.
+The output keeps the source codec and container by default, at high quality.
 
-Progress is reported per frame, so the GUI shows a live bar and the CLI prints
-each step.
+The window has two parts:
 
----
+### Sidebar
 
-## The GUI
+- **Source card** — a thumbnail frame, the file name, and glass chips for
+  resolution, frame rate, duration, codec and audio.
+- **Factor** — large tiles for 2×, 4× and 8×, plus a stepper for any factor
+  from 2 to 8. A live line shows the output frame rate.
+- **Output** — follows the source file by default (HEVC, H.264 or ProRes), with
+  a menu if you want a different codec. Warnings show right under it.
+- **Save to** — the destination folder, the final file name, and an overwrite
+  switch. Use **Choose…** to pick another folder.
+- **Result** — after a run, the frame counts, output fps, time taken, file size,
+  any warnings, and buttons for **Save a copy…** and **Show in Finder**.
+- **Interpolate** — fixed at the bottom, with a progress bar and **Cancel**
+  while a run is going.
 
-Drop a clip on the window, pick a speed-up factor, choose a codec and quality,
-and press **Interpolate**. The window has two parts:
+### Canvas
 
-- **Sidebar** — the source card (thumbnail, resolution, frame rate, duration,
-  codec), the interpolation settings with live output fps and warnings, the
-  save location, and the run button.
-- **Canvas** — the original clip, then the result in one viewport with a
-  draggable wipe or split mode. A floating bar holds play/pause, frame steps,
-  the slider, and loop. A result card shows frame counts, timings, size, and
-  buttons to save a copy or show the file in Finder.
+- The original clip before a run, then the result in the same viewport.
+- A draggable **wipe** between original and result, or **split** mode to see
+  both side by side.
+- A floating glass transport bar with frame back, play/pause, frame forward,
+  a scrub slider, and **loop**.
+
+### Shortcuts
+
+| Action | Shortcut |
+|---|---|
+| Open a video | `⌘O` |
+| Interpolate | `⌘R` |
+| Cancel a run | `⌘.` |
+| Show result in Finder | `⇧⌘R` |
+| Play / pause | `Space` |
 
 ---
 
@@ -126,10 +128,29 @@ swift build -c release
 | `--codec <hevc\|h264\|prores422>` | Default `hevc` |
 | `--quality <0.4–1.0>` | HEVC/H.264 only. Default `0.85` |
 | `--fast` | Trade quality for speed |
-| `--overwrite` | Required to replace an existing output; otherwise the CLI refuses rather than silently clobbering it |
-| `--list` | Print the analysis and exit — no work done |
+| `--overwrite` | Replace an existing output; without it the CLI refuses |
+| `--list` | Print the analysis and exit, without doing work |
+| `--version` | Print the version and exit |
 
-Exit code is `0` when every file succeeded, `1` when a job failed, and `2` for bad arguments. `--version` prints the version.
+Exit codes: `0` when every file succeeded, `1` when a job failed, `2` for bad
+arguments.
+
+---
+
+## How it works
+
+1. **Probe** — the source is read with `AVAssetReader`: track dimensions, frame
+   rate, duration, codec. `SourceProbe` flags anything the pipeline cannot
+   handle (no video track, out-of-range frame size, a factor outside 2–8)
+   *before* any work starts.
+2. **Convert** — frames stream through `VTFrameRateConversionConfiguration`,
+   which emits `multiplier − 1` interpolated frames between each pair of
+   source frames.
+3. **Write** — the interpolated frames plus the original audio track are muxed
+   out with `AVAssetWriter` as HEVC, H.264 or ProRes.
+
+Progress is reported per frame, so the sidebar shows a live bar and the CLI
+prints each step.
 
 ---
 
@@ -145,61 +166,69 @@ Eighteen tests, in two layers:
 1. **Pure logic** — validation rules, codec settings, the frame-count maths.
    Runs anywhere, instantly.
 2. **End-to-end** — drives the real VideoToolbox pipeline against tiny clips in
-   `Tests/Fixtures/`, checking exact frame counts at every factor, monotonically
+   `Tests/Fixtures/`, checking exact frame counts at every factor, strictly
    increasing timestamps, audio surviving the round trip, the overwrite guard,
    and cancellation.
 
-The fixture clips are generated rather than committed: CI runs the generator
+The fixture clips are generated instead of committed: CI runs the generator
 before `swift test`, and you can regenerate them yourself with
-`./scripts/make_fixtures.sh` (requires `ffmpeg`). On a machine with no
-frame-rate-conversion hardware (GitHub's macOS runners, for instance) — or with
-the clips missing — the end-to-end tests skip instead of failing.
+`./scripts/make_fixtures.sh`. On a machine with no frame-rate-conversion
+hardware (GitHub's macOS runners, for example) — or with the clips missing —
+the end-to-end tests skip instead of failing.
 
 ---
 
-## Layout
+## Project layout
 
 ```
-Sources/InbetweenCore/     the engine — SourceProbe.swift (analysis + validation),
-                           Interpolator.swift (the VideoToolbox pipeline)
+Sources/InbetweenCore/     the engine
+  SourceProbe.swift        analysis + validation
+  Interpolator.swift       the VideoToolbox pipeline
 Sources/Inbetween/         the SwiftUI app
+  App.swift                window, toolbar, menus
+  SidebarView.swift        source card, settings, result, run button
+  CanvasView.swift         preview stage, transport, player sync
+  Model.swift              app state
+  Design.swift             glass surfaces and small controls
+  Playback.swift           player and wipe views
 Sources/InbetweenCLI/      the command-line front end
 Tests/InbetweenTests/      the XCTest suite
-Tests/Fixtures/            tiny .mov clips the suite runs against (generated,
-                           not committed)
+Tests/Fixtures/            tiny clips the suite runs against (generated)
 Icons/                     the app icon and its iconset
 build.sh                   compile + bundle into Inbetween.app
-scripts/                   make_dmg.sh (packaging), make_release.py (releases),
-                           make_fixtures.sh (regenerate the test clips)
+VERSION                    current version number
+scripts/                   make_dmg.sh, make_release.py, make_fixtures.sh
 ```
 
 ---
 
 ## Releases
 
-Nothing builds on a plain commit — the workflow is manual:
+Releases are manual — nothing builds on a plain commit:
 
 ```bash
 gh workflow run build.yml -f publish_release=false  # build only, no release
 gh workflow run build.yml -f publish_release=true   # build + publish a release
 ```
 
-or from the **Actions** tab: *build* → **Run workflow**.
+Or from the **Actions** tab: *build* → **Run workflow**. Pushing a tag that
+starts with `v` (`git tag v1.2 && git push --tags`) runs the same workflow and
+publishes automatically.
 
-The workflow generates the fixtures, runs the test suite, builds
-`Inbetween.app` with `build.sh`, packages it as `Inbetween.dmg`, uploads the
-`.dmg` as a build artifact, and — only when `publish_release` is checked —
-publishes a release with a changelog generated from the commits since the last
-release. Pushing a tag that starts with `v` (`git tag v1.2 && git push --tags`)
-runs the same workflow and publishes automatically.
+The workflow generates the fixtures, runs the tests, builds `Inbetween.app`,
+packages `Inbetween.dmg`, uploads it as an artifact, and — only when
+`publish_release` is set — publishes a release with a changelog generated from
+the commits since the last release.
 
-> [!TIP]
-> Preview a release without publishing it:
-> `python3 scripts/make_release.py --dmg Inbetween.dmg --dry-run`
+Preview a release without publishing it:
 
-Version numbers come from the `VERSION` file for the first release
-(`v1.0`); each later release with new commits bumps the patch number
-automatically. Edit `VERSION` (for example to `1.1`) when you want a minor bump.
+```bash
+python3 scripts/make_release.py --dmg Inbetween.dmg --dry-run
+```
+
+Version numbers come from the `VERSION` file for the first release (`v1.0`);
+each later release with new commits bumps the patch number automatically. Edit
+`VERSION` (for example to `1.1`) when you want a minor bump.
 
 ---
 
@@ -225,9 +254,12 @@ allowed but warned about, since most players and editors cap at 60 fps.
 
 - Video tracks with variable frame rates are treated as their nominal rate.
 - No Super Resolution or Motion Blur processors yet, although the same SDK
-  exposes `VTFrameProcessorSuperResolutionScaler` and `VTFrameProcessorMotionBlur`.
+  exposes `VTFrameProcessorSuperResolutionScaler` and
+  `VTFrameProcessorMotionBlur`.
 - Not signed with a developer certificate, so Gatekeeper will complain if you
   share the built app.
+- Liquid Glass surfaces need macOS 26 or later. On older macOS versions the app
+  uses a close material fallback.
 
 ---
 

@@ -25,12 +25,11 @@ final class Model: ObservableObject {
 
     // MARK: Settings
     @Published var multiplier = 2
-    @Published var prioritizeQuality = true
-    @Published var codec: OutputCodec = .hevc
-    @Published var quality = 0.85
     @Published var overwrite = false
     @Published var outputDirectory: URL?
     @Published var outputName: String?
+    /// nil means "same as the input file".
+    @Published var codecOverride: OutputCodec?
 
     // MARK: Players (created once per source/result, reused by the canvas)
     @Published var originalPlayer: AVPlayer?
@@ -49,6 +48,33 @@ final class Model: ObservableObject {
     private var scopedInput: URL?
     private var scopedOutput: URL?
 
+    // MARK: - Codec
+
+    /// High fixed quality for HEVC and H.264; ProRes ignores it.
+    static let fixedQuality = 0.85
+
+    /// The codec the output will use when there is no manual override.
+    var autoCodec: OutputCodec {
+        switch analysis?.codec {
+        case "HEVC": return .hevc
+        case "H.264": return .h264
+        case "ProRes": return .proRes422
+        default: return .hevc
+        }
+    }
+
+    var codec: OutputCodec { codecOverride ?? autoCodec }
+
+    /// True when the source codec cannot be written and HEVC is used instead.
+    var codecIsFallback: Bool {
+        guard codecOverride == nil, let a = analysis else { return false }
+        return !["HEVC", "H.264", "ProRes"].contains(a.codec)
+    }
+
+    var outputSummary: String {
+        codec == .proRes422 ? codec.rawValue : "\(codec.rawValue) · high quality"
+    }
+
     // MARK: - Naming
 
     /// Where the finished file will be written: the chosen folder if there is
@@ -59,10 +85,18 @@ final class Model: ObservableObject {
             ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
     }
 
+    /// Keep the source container (.mp4 or .mov) when the codec follows the source.
+    var outputExtension: String {
+        if codecOverride == nil, let ext = input?.pathExtension.lowercased(),
+           ext == "mp4" || ext == "mov" {
+            return ext
+        }
+        return codec.fileExtension
+    }
+
     var defaultName: String {
         let stem = input?.deletingPathExtension().lastPathComponent ?? "clip"
-        let ext = codec.fileExtension
-        return (outputName?.isEmpty == false ? outputName! : "\(stem)x\(multiplier)").appending(".\(ext)")
+        return (outputName?.isEmpty == false ? outputName! : "\(stem)x\(multiplier)").appending(".\(outputExtension)")
     }
 
     var outputURL: URL? {
@@ -203,9 +237,9 @@ final class Model: ObservableObject {
         resultURL = nil
 
         let options = InterpolationOptions(multiplier: multiplier,
-                                          prioritizeQuality: prioritizeQuality,
+                                          prioritizeQuality: true,
                                           codec: codec,
-                                          quality: quality,
+                                          quality: Self.fixedQuality,
                                           overwrite: overwrite)
         let engine = Interpolator()
         let known = analysis
