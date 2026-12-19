@@ -33,7 +33,7 @@ jobs:
     permissions:
       contents: write   # needed to create the release tag
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Set the build version before compiling so the app's Check for Updates
       # matches the release tag. Tag pushes use the pushed tag as the version.
@@ -48,8 +48,9 @@ jobs:
             python3 scripts/make_release.py --plan-only --bump "${{ github.event.inputs.release_type || 'patch' }}" --repo "${{ github.repository }}"
           fi
 
-      # macos-26 ships Xcode 26, which has the macOS 26 SDK the Super
-      # Resolution code needs. Print the versions so failures are easy to read.
+      # macos-26 is the current arm64 runner (the same image as macos-latest)
+      # and ships Xcode 26, which has the macOS 26 SDK the motion blur code
+      # needs. Print the versions so failures are easy to read.
       - name: Show toolchain versions
         run: |
           xcodebuild -version
@@ -73,7 +74,7 @@ jobs:
         run: ./scripts/make_dmg.sh
 
       - name: Upload the dmg as a build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: redshift-dmg
           path: Redshift.dmg
