@@ -243,9 +243,12 @@ public final class Interpolator {
             try processor.startSession(configuration: config)
             frcProcessor = processor
             let attrs = config.sourcePixelBufferAttributes
-            let fmtValue = attrs[kCVPixelBufferPixelFormatTypeKey as String]
-            let sourceFormats: [OSType] = (fmtValue as? [OSType]) ?? ((fmtValue as? OSType).map { [$0] } ?? [])
+            let sourceFormats = PixelFormatAttribute.formats(from: attrs)
+            // If the configuration leaves the source format open (or the
+            // attribute cannot be read), fall back to the 8-bit 4:2:0 format
+            // that frame-rate conversion is known to accept.
             frcSourceFormat = sourceFormats.first
+                ?? (doUpscale ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : nil)
             if !doUpscale {
                 pixelFormat = sourceFormats.first ?? pixelFormat
             }

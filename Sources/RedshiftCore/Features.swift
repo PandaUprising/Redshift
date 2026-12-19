@@ -2,7 +2,27 @@ import Foundation
 import AVFoundation
 import CoreMedia
 import CoreImage
+import CoreVideo
 import VideoToolbox
+
+// MARK: - Pixel format attributes
+
+/// Reads pixel formats from a VideoToolbox pixel buffer attributes dictionary.
+/// The value may be one number or an array, and arrives as NSNumber/NSArray,
+/// so a plain `as? OSType` cast can fail silently.
+public enum PixelFormatAttribute {
+    public static func formats(from attributes: [String: any Sendable]) -> [OSType] {
+        guard let value = attributes[kCVPixelBufferPixelFormatTypeKey as String] else { return [] }
+        if let list = value as? [Any] { return list.compactMap { single($0) } }
+        return single(value).map { [$0] } ?? []
+    }
+
+    public static func single(_ value: Any) -> OSType? {
+        if let v = value as? OSType { return v }
+        if let n = value as? NSNumber { return n.uint32Value }
+        return nil
+    }
+}
 
 // MARK: - Target frame rate
 
@@ -177,10 +197,7 @@ public final class MotionBlurStage {
         }
         let src = Self.toAny(config.sourcePixelBufferAttributes)
         let dst = Self.toAny(config.destinationPixelBufferAttributes)
-        var fmt: OSType? = src[kCVPixelBufferPixelFormatTypeKey as String] as? OSType
-        if fmt == nil {
-            fmt = (src[kCVPixelBufferPixelFormatTypeKey as String] as? [OSType])?.first
-        }
+        var fmt = PixelFormatAttribute.formats(from: config.sourcePixelBufferAttributes).first
         if fmt == 0 { fmt = nil }
         sourceFormat = fmt
 

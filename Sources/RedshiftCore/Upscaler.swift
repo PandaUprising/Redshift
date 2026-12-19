@@ -247,10 +247,8 @@ public final class SuperResolutionStage {
             let dst = Self.toAny(config.destinationPixelBufferAttributes)
             if i == 0 {
                 sourceAttrs = src
-                let v = src[kCVPixelBufferPixelFormatTypeKey as String]
-                inputPixelFormat = (v as? [OSType])?.first ??
-                                   (v as? OSType) ??
-                                   inputPixelFormat
+                inputPixelFormat = PixelFormatAttribute.formats(from: config.sourcePixelBufferAttributes).first
+                    ?? inputPixelFormat
             }
             destAttrs = dst
             var poolOut: CVPixelBufferPool?
