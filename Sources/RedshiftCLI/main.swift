@@ -6,13 +6,16 @@ import RedshiftCore
 
     redshift-cli --input clip.mp4
     redshift-cli --input clip.mp4 --multiplier 3 --codec hevc --quality 0.9
+    redshift-cli --input clip.mp4 --fps 60 --motion-blur
+    redshift-cli --input clip.mp4 --speed 0.5
+    redshift-cli --input clip.mp4 --speed 4
     redshift-cli --input clip.mp4 --output out.mov --fast --overwrite
     redshift-cli --list  clip.mp4            # analysis only, no work
 
   Exit codes: 0 all files succeeded, 1 a job failed, 2 bad arguments.
 */
 
-let cliVersion = "1.0"
+let cliVersion = "1.3.0"
 
 struct Args {
     var inputs: [String] = []
@@ -24,6 +27,10 @@ struct Args {
     var overwrite = false
     var listOnly = false
     var upscale = 1
+    var fps: Double?
+    var speed = 1.0
+    var motionBlur = false
+    var blurStrength = 50
 }
 
 func die(_ message: String) -> Never {
@@ -36,9 +43,15 @@ func usage() -> Never {
     redshift-cli \(cliVersion) [options]
 
       --input <file>        repeatable; processes each file in turn
-      --output <file>       default: <input>.<N>x.mov (.mp4 for h264)
+      --output <file>       default: <input>-<suffix>.mov (.mp4 for h264)
       --multiplier <N>      2, 4 or 8 (anything from 2 to 8 works); default 2.
                              Use 1 with --upscale for upscale-only runs.
+      --fps <rate>          target output frame rate (for example 60 or 120)
+      --speed <value>       0.5 or 0.25 for slow motion (needs interpolation);
+                             2, 4 or 8 for time-lapse (drops frames, skips audio);
+                             default 1
+      --motion-blur         add motion blur to the output frames (macOS 26 SDK+)
+      --blur-strength <N>   motion blur strength from 1 to 100; default 50
       --upscale <N>         Super Resolution scale factor (macOS 26+, needs the model).
                              Can be combined with --multiplier for both.
       --codec <hevc|h264|prores422>  default hevc
@@ -49,6 +62,16 @@ func usage() -> Never {
       --version             print the version and exit
     """)
     exit(0)
+}
+
+func speedLabel(_ s: Double) -> String {
+    s == s.rounded() ? "\(Int(s))" : "\(s)"
+}
+
+func humanMB(_ bytes: Int) -> String {
+    let mb = Double(bytes) / 1_048_576.0
+    if mb < 0.1 && bytes > 0 { return "< 0.1 MB" }
+    return mb >= 1024 ? String(format: "%.2f GB", mb / 1024.0) : String(format: "%.1f MB", mb)
 }
 
 var args = Args()
@@ -66,9 +89,21 @@ while i < raw.count {
     case "--output", "-o": args.output = next()
     case "--multiplier", "-m":
         guard let m = Int(next()), m >= 1, m <= InterpolationOptions.multiplierRange.upperBound else {
-            die("\(token) must be an integer from \(InterpolationOptions.multiplierRange.lowerBound) to \(InterpolationOptions.multiplierRange.upperBound) (1 only with --upscale)")
+            die("\(token) must be an integer from \(InterpolationOptions.multiplierRange.lowerBound) to \(InterpolationOptions.multiplierRange.upperBound) (1 only with --upscale or --speed above 1)")
         }
         args.multiplier = m
+    case "--fps":
+        guard let f = Double(next()), f > 0 else { die("\(token) must be a positive frame rate such as 60") }
+        args.fps = f
+    case "--speed":
+        guard let s = Double(next()), InterpolationOptions.speeds.contains(where: { abs($0 - s) < 0.0001 }) else {
+            die("\(token) must be 0.25, 0.5, 1, 2, 4 or 8")
+        }
+        args.speed = s
+    case "--motion-blur": args.motionBlur = true
+    case "--blur-strength":
+        guard let b = Int(next()), b >= 1, b <= 100 else { die("\(token) must be an integer from 1 to 100") }
+        args.blurStrength = b
     case "--upscale", "-u":
         guard let u = Int(next()), u >= 2, u <= 8 else {
             die("\(token) must be an integer from 2 to 8")
@@ -119,9 +154,31 @@ for path in args.inputs {
         print("error: \(inputURL.lastPathComponent): \(e.message)")
         failures += 1
         continue
+    } catch {
+        print("error: \(inputURL.lastPathComponent): \(error.localizedDescription)")
+        failures += 1
+        continue
     }
-    let issues = SourceProbe.validate(analysis, multiplier: args.multiplier, codec: args.codec,
-                                      upscaleFactor: args.upscale)
+
+    // Resolve the interpolation factor: a target frame rate beats --multiplier.
+    var multiplier = args.multiplier
+    if let fps = args.fps {
+        guard let m = FrameRatePlan.multiplier(sourceFPS: analysis.fps, targetFPS: fps) else {
+            print("error: \(analysis.name): \(Int(fps.rounded())) fps is not above the source rate of \(Int(analysis.fps.rounded())) fps")
+            failures += 1
+            continue
+        }
+        multiplier = m
+    }
+    let speed = args.speed
+    let timeLapse = speed > 1.0001
+    let slowMotion = speed < 0.9999
+    // Time-lapse drops frames, so it never interpolates.
+    let engineMultiplier = timeLapse ? 1 : multiplier
+
+    let issues = SourceProbe.validate(analysis, multiplier: engineMultiplier, codec: args.codec,
+                                      upscaleFactor: args.upscale, speed: speed,
+                                      motionBlur: args.motionBlur)
 
     print("\(analysis.name)  \(analysis.summary)  \(analysis.estimatedFrames) frames\(analysis.hasAudio ? "" : "  (no audio)")")
     for issue in issues {
@@ -137,28 +194,48 @@ for path in args.inputs {
         continue
     }
 
-    // Same naming rule as the GUI: h264 defaults to .mp4, other codecs to .mov.
-    // Name the default output after the mode: 2x, up2x, or up2x-4x.
+    // Same naming rule as the GUI: <stem>-<up2x?><fps|2x|slow0.5x|lapse2x>.<ext>.
     let stem = inputURL.deletingPathExtension().lastPathComponent
-    let suffix: String
-    if args.upscale > 1 && args.multiplier >= 2 {
-        suffix = "up\(args.upscale)x-\(args.multiplier)x"
-    } else if args.upscale > 1 {
-        suffix = "up\(args.upscale)x"
-    } else {
-        suffix = "\(args.multiplier)x"
+    var parts: [String] = []
+    if args.upscale > 1 { parts.append("up\(args.upscale)x") }
+    if timeLapse {
+        parts.append("lapse\(Int(speed.rounded()))x")
+    } else if slowMotion {
+        parts.append("slow\(speedLabel(speed))x")
+    } else if let fps = args.fps {
+        parts.append("\(Int(fps.rounded()))fps")
+    } else if engineMultiplier > 1 {
+        parts.append("\(engineMultiplier)x")
     }
+    let suffix = parts.joined(separator: "-")
+    let defaultName = suffix.isEmpty ? stem : "\(stem)-\(suffix)"
     let outputURL = args.output.map { URL(fileURLWithPath: $0) }
-        ?? inputURL.deletingPathExtension().appendingPathExtension("\(stem)-\(suffix).\(args.codec.fileExtension)")
+        ?? inputURL.deletingLastPathComponent()
+            .appendingPathComponent("\(defaultName).\(args.codec.fileExtension)")
+
+    // Size estimate before doing any work.
+    let stride = timeLapse ? max(1.0, speed.rounded()) : 1.0
+    let outFrames = Double(analysis.estimatedFrames) * Double(engineMultiplier) / stride
+    let estFPS = analysis.duration > 0 ? outFrames / analysis.duration : 0
+    let outW = analysis.displayWidth * args.upscale
+    let outH = analysis.displayHeight * args.upscale
+    let estimate = OutputSizeEstimate.estimateBytes(
+        width: outW, height: outH, fps: estFPS, duration: analysis.duration,
+        codec: args.codec, quality: args.quality, hasAudio: analysis.hasAudio,
+        copiesAudio: abs(speed - 1) < 0.0001)
+    print("  output: \(outW)×\(outH), \(outFrames.rounded()) frames, estimated \(humanMB(estimate))")
 
     if args.overwrite { try? FileManager.default.removeItem(at: outputURL) }
 
-    let options = InterpolationOptions(multiplier: args.multiplier,
+    let options = InterpolationOptions(multiplier: engineMultiplier,
                                        prioritizeQuality: args.prioritizeQuality,
                                        codec: args.codec,
                                        quality: args.quality,
                                        overwrite: args.overwrite,
-                                       upscaleFactor: args.upscale)
+                                       upscaleFactor: args.upscale,
+                                       motionBlur: args.motionBlur,
+                                       motionBlurStrength: args.blurStrength,
+                                       speed: speed)
 
     var lastShown = -1
     do {
@@ -170,7 +247,10 @@ for path in args.inputs {
                 print(String(format: "\rworking… %3d%%", pct), terminator: "")
             }
         }
-        print("\n\(report.headline) at \(report.outputWidth)×\(report.outputHeight), \(analysis.fps * Double(args.multiplier)) fps in \(String(format: "%.1f", report.elapsedSeconds)) s  → \(outputURL.path)")
+        let outSeconds = report.durationSeconds > 0 ? Double(report.outputFrames) / report.durationSeconds : 0
+        print("\n\(report.headline) at \(report.outputWidth)×\(report.outputHeight), \(Int(outSeconds.rounded())) fps in \(String(format: "%.1f", report.elapsedSeconds)) s  → \(outputURL.path)")
+        if report.audioCopied { print("audio: copied without re-encode") }
+        if report.motionBlurApplied { print("motion blur: on") }
         if report.droppedFrames > 0 { print("warning: \(report.droppedFrames) frames dropped") }
         for w in report.warnings { print("note: \(w)") }
     } catch let e as InterpolationError {

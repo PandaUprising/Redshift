@@ -379,4 +379,136 @@ final class InterpolatorTests: XCTestCase {
         XCTAssertEqual(a.width, 320 * scale)
         XCTAssertEqual(a.height, 240 * scale)
     }
+
+    // MARK: New features - pure logic
+
+    func testTargetFrameRatePicksClosestMultiplier() {
+        XCTAssertEqual(FrameRatePlan.multiplier(sourceFPS: 30, targetFPS: 60), 2)
+        XCTAssertEqual(FrameRatePlan.multiplier(sourceFPS: 30, targetFPS: 120), 4)
+        XCTAssertEqual(FrameRatePlan.multiplier(sourceFPS: 24, targetFPS: 120), 5)
+        XCTAssertEqual(FrameRatePlan.multiplier(sourceFPS: 24, targetFPS: 60), 3)
+        XCTAssertNil(FrameRatePlan.multiplier(sourceFPS: 60, targetFPS: 60), "a target at the source rate has nothing to add")
+        XCTAssertNil(FrameRatePlan.multiplier(sourceFPS: 120, targetFPS: 60))
+    }
+
+    func testSpeedValidation() {
+        let bad = SourceProbe.validate(analysis(fps: 30), multiplier: 2, codec: .hevc, speed: 3)
+        XCTAssertTrue(bad.contains { $0.severity == .blocker && $0.message.contains("Speed 3.0×") })
+
+        let slowNoInterp = SourceProbe.validate(analysis(fps: 30), multiplier: 1, codec: .hevc, speed: 0.5)
+        XCTAssertTrue(slowNoInterp.contains { $0.severity == .blocker && $0.message.contains("Slow motion needs interpolation") })
+
+        let slow = SourceProbe.validate(analysis(fps: 30), multiplier: 2, codec: .hevc, speed: 0.5)
+        XCTAssertFalse(slow.contains { $0.severity == .blocker })
+        XCTAssertTrue(slow.contains { $0.severity == .warning && $0.message.contains("skips audio") })
+
+        // Time-lapse ignores the multiplier, so 1 is fine without upscaling.
+        let lapse = SourceProbe.validate(analysis(fps: 30), multiplier: 1, codec: .hevc, speed: 2)
+        XCTAssertFalse(lapse.contains { $0.severity == .blocker }, "time-lapse should work on its own")
+        XCTAssertTrue(lapse.contains { $0.severity == .warning && $0.message.contains("Time-lapse") })
+    }
+
+    func testMotionBlurValidation() {
+        let issues = SourceProbe.validate(analysis(fps: 30), multiplier: 2, codec: .hevc, motionBlur: true)
+        if MotionBlurSupport.isSupported {
+            XCTAssertFalse(issues.contains { $0.severity == .blocker })
+        } else {
+            XCTAssertTrue(issues.contains { $0.severity == .blocker && $0.message.contains("Motion blur") })
+        }
+    }
+
+    func testSizeEstimateIsOrderedAndPositive() {
+        let hevc = OutputSizeEstimate.estimateBytes(width: 1920, height: 1080, fps: 60, duration: 10,
+                                                    codec: .hevc, quality: 0.85, hasAudio: true)
+        let h264 = OutputSizeEstimate.estimateBytes(width: 1920, height: 1080, fps: 60, duration: 10,
+                                                    codec: .h264, quality: 0.85, hasAudio: true)
+        let proRes = OutputSizeEstimate.estimateBytes(width: 1920, height: 1080, fps: 60, duration: 10,
+                                                      codec: .proRes422, quality: 0.85, hasAudio: true)
+        XCTAssertGreaterThan(hevc, 1_000_000)
+        XCTAssertGreaterThan(h264, hevc)
+        XCTAssertGreaterThan(proRes, h264)
+        XCTAssertEqual(OutputSizeEstimate.estimateBytes(width: 0, height: 1080, fps: 60, duration: 10,
+                                                        codec: .hevc, quality: 0.85, hasAudio: false), 0)
+        let silent = OutputSizeEstimate.estimateBytes(width: 640, height: 360, fps: 30, duration: 2,
+                                                      codec: .hevc, quality: 0.85, hasAudio: false)
+        let withAudio = OutputSizeEstimate.estimateBytes(width: 640, height: 360, fps: 30, duration: 2,
+                                                         codec: .hevc, quality: 0.85, hasAudio: true)
+        XCTAssertGreaterThan(withAudio, silent)
+    }
+
+    func testUpdateVersionComparison() {
+        XCTAssertTrue(UpdateVersion.isNewer("v1.4.0", than: "1.3.0"))
+        XCTAssertFalse(UpdateVersion.isNewer("v1.3.0", than: "1.3.0"))
+        XCTAssertFalse(UpdateVersion.isNewer("v1.2.1", than: "1.3.0"))
+        XCTAssertTrue(UpdateVersion.isNewer("1.10.0", than: "1.9.9"))
+    }
+
+    // MARK: New features - end to end
+
+    func testTimeLapseDropsFramesAndAudio() async throws {
+        try await skipIfUnsupported()
+        let src = try fixture("clip_30_20.mov")
+        let out = tempDir.appendingPathComponent("lapse.mov")
+        try? FileManager.default.removeItem(at: out)
+        let r = try await Interpolator().run(input: src, output: out,
+                                             options: InterpolationOptions(multiplier: 1, speed: 2)) { _ in }
+        XCTAssertEqual(r.sourceFrames, 10, "2× time-lapse keeps every second frame")
+        XCTAssertEqual(r.outputFrames, 10)
+        XCTAssertEqual(r.generatedFrames, 0)
+        XCTAssertEqual(r.audioSamples, 0)
+        XCTAssertFalse(r.audioCopied)
+        XCTAssertEqual(r.durationSeconds, 20.0 / 30.0 / 2.0, accuracy: 0.05)
+        XCTAssertTrue(r.warnings.contains { $0.contains("Time-lapse") })
+    }
+
+    func testSlowMotionStretchesDurationAndSkipsAudio() async throws {
+        try await skipIfUnsupported()
+        let src = try fixture("clip_30_20.mov")
+        let out = tempDir.appendingPathComponent("slow.mov")
+        try? FileManager.default.removeItem(at: out)
+        let r = try await Interpolator().run(input: src, output: out,
+                                             options: InterpolationOptions(multiplier: 2, speed: 0.5)) { _ in }
+        XCTAssertEqual(r.sourceFrames, 20)
+        XCTAssertEqual(r.outputFrames, 39, "0.5× slow motion still interpolates to 2× frames")
+        XCTAssertEqual(r.audioSamples, 0)
+        XCTAssertEqual(r.speed, 0.5)
+        XCTAssertEqual(r.durationSeconds, 2.0 * 20.0 / 30.0, accuracy: 0.05, "0.5× doubles the clip length")
+        let times = try frameTimes(out)
+        XCTAssertEqual(times.count, r.outputFrames)
+        if let last = times.last {
+            XCTAssertEqual(last, 19.0 / 30.0 * 2.0, accuracy: 0.05, "the last frame sits near the stretched end")
+        }
+    }
+
+    func testAudioIsCopiedWithoutReEncode() async throws {
+        try await skipIfUnsupported()
+        let src = try fixture("clip_30_30.mov")
+        let r = try await run(src, multiplier: 2)
+        XCTAssertTrue(r.audioCopied, "audio should be copied, not re-encoded")
+        let sourceAsset = AVURLAsset(url: src)
+        let sourceTrack = try await sourceAsset.loadTracks(withMediaType: .audio).first!
+        let sourceFormat = try await sourceTrack.load(.formatDescriptions).first
+        let outputAsset = AVURLAsset(url: outName(src, 2))
+        let outputTrack = try await outputAsset.loadTracks(withMediaType: .audio).first!
+        let outputFormat = try await outputTrack.load(.formatDescriptions).first
+        XCTAssertNotNil(sourceFormat)
+        XCTAssertNotNil(outputFormat)
+        XCTAssertEqual(CMFormatDescriptionGetMediaSubType(sourceFormat!),
+                       CMFormatDescriptionGetMediaSubType(outputFormat!))
+    }
+
+    func testMotionBlurKeepsFrameCount() async throws {
+        try await skipIfUnsupported()
+        guard MotionBlurSupport.isSupported else { throw XCTSkip("this Mac has no motion blur support") }
+        let src = try fixture("clip_30_20.mov")
+        let out = tempDir.appendingPathComponent("blur.mov")
+        try? FileManager.default.removeItem(at: out)
+        let r = try await Interpolator().run(input: src, output: out,
+                                             options: InterpolationOptions(multiplier: 2, motionBlur: true,
+                                                                           motionBlurStrength: 40)) { _ in }
+        XCTAssertEqual(r.sourceFrames, 20)
+        XCTAssertEqual(r.outputFrames, 39)
+        XCTAssertTrue(r.motionBlurApplied)
+        XCTAssertGreaterThan(r.outputSizeBytes, 1000)
+    }
 }

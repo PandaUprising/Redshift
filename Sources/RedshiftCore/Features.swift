@@ -1,0 +1,254 @@
+import Foundation
+import AVFoundation
+import CoreMedia
+import CoreImage
+import VideoToolbox
+
+// MARK: - Target frame rate
+
+/// Turns a target output frame rate into the integer multiplier the engine uses.
+public enum FrameRatePlan {
+    /// Picks the multiplier (2...8) whose output frame rate is closest to `targetFPS`.
+    /// Returns nil when the target is not above the source rate (nothing to add).
+    public static func multiplier(sourceFPS: Double, targetFPS: Double) -> Int? {
+        guard sourceFPS > 0, targetFPS > sourceFPS * 1.25 else { return nil }
+        let lo = InterpolationOptions.multiplierRange.lowerBound
+        let hi = InterpolationOptions.multiplierRange.upperBound
+        var best = lo
+        var bestDiff = Double.greatestFiniteMagnitude
+        for m in lo...hi {
+            let diff = abs(Double(m) * sourceFPS - targetFPS)
+            // On a tie prefer the higher factor (the smoother result).
+            if diff <= bestDiff + 0.0001 {
+                bestDiff = diff
+                best = m
+            }
+        }
+        return best
+    }
+}
+
+// MARK: - Output size estimate
+
+/// Rough output size before a run, from pixels, frame rate and codec.
+public enum OutputSizeEstimate {
+    /// Audio bitrate used in the estimate (bits per second).
+    public static let audioBitrate: Double = 192_000
+
+    /// Bits per pixel per frame for the codec at the given quality.
+    public static func bitsPerPixel(codec: OutputCodec, quality: Double) -> Double {
+        let q = min(max(quality, 0.4), 1.0)
+        let t = (q - 0.4) / 0.6
+        switch codec {
+        case .proRes422: return 2.4
+        case .hevc: return 0.06 + 0.16 * t
+        case .h264: return 0.09 + 0.26 * t
+        }
+    }
+
+    /// Estimated size in bytes. `fps` and `duration` describe the output frames
+    /// (so a 2× interpolation passes the output frame rate).
+    public static func estimateBytes(width: Int, height: Int, fps: Double, duration: Double,
+                                     codec: OutputCodec, quality: Double,
+                                     hasAudio: Bool, copiesAudio: Bool = true) -> Int {
+        guard width > 0, height > 0, fps > 0, duration > 0 else { return 0 }
+        let videoBits = Double(width) * Double(height) * fps * duration
+            * bitsPerPixel(codec: codec, quality: quality)
+        let audioBits = (hasAudio && copiesAudio) ? audioBitrate * duration : 0
+        // 2% for container overhead.
+        return Int(((videoBits + audioBits) / 8.0) * 1.02)
+    }
+}
+
+// MARK: - Update check helpers
+
+public enum UpdateVersion {
+    /// True when `remote` (for example "v1.4.0" or "1.4") is newer than `current`.
+    public static func isNewer(_ remote: String, than current: String) -> Bool {
+        func parts(_ s: String) -> [Int] {
+            let cleaned = s.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
+            return cleaned.split(separator: ".").map { part in
+                Int(part.prefix(while: { $0.isNumber })) ?? 0
+            }
+        }
+        let a = parts(remote)
+        let b = parts(current)
+        let count = max(a.count, b.count)
+        for i in 0..<count {
+            let x = i < a.count ? a[i] : 0
+            let y = i < b.count ? b[i] : 0
+            if x != y { return x > y }
+        }
+        return false
+    }
+
+    /// The GitHub API URL for the latest release of the app.
+    public static let latestReleaseURL = URL(string: "https://api.github.com/repos/PandaUprising/Redshift/releases/latest")!
+}
+
+// MARK: - Motion blur support
+
+public enum MotionBlurSupport {
+    public static var isSupported: Bool {
+        #if compiler(>=6.2)
+        return VTMotionBlurConfiguration.isSupported
+        #else
+        return false
+        #endif
+    }
+}
+
+#if compiler(>=6.2)
+/// Applies VideoToolbox motion blur to a sequence of equal-sized frames.
+///
+/// Motion blur needs the frame before and the frame after the one it blurs.
+/// Feed frames in order with `enqueue`: each call returns the blurred previous
+/// frame once its look-ahead frame has arrived. Call `flush` after the last
+/// frame to get the final blurred frame.
+public final class MotionBlurStage {
+    private let processor: VTFrameProcessor
+    private let destPool: CVPixelBufferPool
+    private let convertPool: CVPixelBufferPool?
+    private let sourceFormat: OSType?
+    private let strength: Int
+    private let context = CIContext(options: nil)
+    private var first = true
+    private var previous: VTFrameProcessorFrame?
+    private var current: VTFrameProcessorFrame?
+    private var currentSeconds: Double = 0
+
+    /// `width` and `height` are the size of the frames the stage receives.
+    public init(width: Int, height: Int, strength: Int) throws {
+        guard MotionBlurSupport.isSupported,
+              let config = VTMotionBlurConfiguration(
+                frameWidth: width,
+                frameHeight: height,
+                usePrecomputedFlow: false,
+                qualityPrioritization: .quality,
+                revision: VTMotionBlurConfiguration.defaultRevision
+              ) else {
+            throw InterpolationError.unsupportedMotionBlur
+        }
+        let src = Self.toAny(config.sourcePixelBufferAttributes)
+        let dst = Self.toAny(config.destinationPixelBufferAttributes)
+        var fmt: OSType? = src[kCVPixelBufferPixelFormatTypeKey as String] as? OSType
+        if fmt == nil {
+            fmt = (src[kCVPixelBufferPixelFormatTypeKey as String] as? [OSType])?.first
+        }
+        if fmt == 0 { fmt = nil }
+        sourceFormat = fmt
+
+        var poolOut: CVPixelBufferPool?
+        guard CVPixelBufferPoolCreate(nil, nil, dst as CFDictionary, &poolOut) == kCVReturnSuccess,
+              let pool = poolOut else {
+            throw InterpolationError.badConfiguration("Could not create a motion blur pixel buffer pool.")
+        }
+        destPool = pool
+
+        if let fmt {
+            var a = src
+            a[kCVPixelBufferPixelFormatTypeKey as String] = fmt
+            a[kCVPixelBufferWidthKey as String] = width
+            a[kCVPixelBufferHeightKey as String] = height
+            if a[kCVPixelBufferIOSurfacePropertiesKey as String] == nil {
+                a[kCVPixelBufferIOSurfacePropertiesKey as String] = [String: Any]()
+            }
+            var convOut: CVPixelBufferPool?
+            guard CVPixelBufferPoolCreate(nil, nil, a as CFDictionary, &convOut) == kCVReturnSuccess,
+                  let convPool = convOut else {
+                throw InterpolationError.badConfiguration("Could not create a motion blur input pool.")
+            }
+            convertPool = convPool
+        } else {
+            convertPool = nil
+        }
+
+        let p = VTFrameProcessor()
+        try p.startSession(configuration: config)
+        processor = p
+        self.strength = min(max(strength, 1), 100)
+    }
+
+    /// Adds the next frame of the sequence. Returns the blurred previous frame
+    /// (with its output time), once one is ready.
+    public func enqueue(_ buffer: CVPixelBuffer, seconds: Double) async throws -> (buffer: CVPixelBuffer, seconds: Double)? {
+        let frame = try makeFrame(buffer, seconds: seconds)
+        if let cur = current {
+            let outSeconds = currentSeconds
+            let out = try await blur(source: cur, previous: previous, next: frame, seconds: outSeconds)
+            previous = cur
+            current = frame
+            currentSeconds = seconds
+            return (out, outSeconds)
+        }
+        current = frame
+        currentSeconds = seconds
+        return nil
+    }
+
+    /// Blurs and returns the last frame of the sequence.
+    public func flush() async throws -> (buffer: CVPixelBuffer, seconds: Double)? {
+        guard let cur = current else { return nil }
+        let outSeconds = currentSeconds
+        let out = try await blur(source: cur, previous: previous, next: nil, seconds: outSeconds)
+        current = nil
+        previous = nil
+        return (out, outSeconds)
+    }
+
+    private func makeFrame(_ buffer: CVPixelBuffer, seconds: Double) throws -> VTFrameProcessorFrame {
+        var b = buffer
+        if let fmt = sourceFormat, CVPixelBufferGetPixelFormatType(buffer) != fmt, let pool = convertPool {
+            var out: CVPixelBuffer?
+            guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out) == kCVReturnSuccess, let out else {
+                throw InterpolationError.badConfiguration("Could not allocate a motion blur input frame.")
+            }
+            let image = CIImage(cvPixelBuffer: buffer)
+            let w = CVPixelBufferGetWidth(out)
+            let h = CVPixelBufferGetHeight(out)
+            context.render(image, to: out, bounds: CGRect(x: 0, y: 0, width: w, height: h),
+                           colorSpace: CGColorSpaceCreateDeviceRGB())
+            b = out
+        }
+        guard let f = VTFrameProcessorFrame(buffer: b,
+                                            presentationTimeStamp: CMTime(seconds: seconds, preferredTimescale: 600)) else {
+            throw InterpolationError.badConfiguration("Could not describe a motion blur frame.")
+        }
+        return f
+    }
+
+    private func blur(source: VTFrameProcessorFrame, previous: VTFrameProcessorFrame?,
+                      next: VTFrameProcessorFrame?, seconds: Double) async throws -> CVPixelBuffer {
+        var pb: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, destPool, &pb) == kCVReturnSuccess,
+              let outPB = pb,
+              let dst = VTFrameProcessorFrame(buffer: outPB,
+                                              presentationTimeStamp: CMTime(seconds: seconds, preferredTimescale: 600)) else {
+            throw InterpolationError.badConfiguration("Could not allocate a motion blurred frame.")
+        }
+        guard let params = VTMotionBlurParameters(
+            sourceFrame: source,
+            nextFrame: next,
+            previousFrame: previous,
+            nextOpticalFlow: nil,
+            previousOpticalFlow: nil,
+            motionBlurStrength: strength,
+            submissionMode: first ? .random : .sequential,
+            destinationFrame: dst
+        ) else {
+            throw InterpolationError.badConfiguration("Could not build motion blur parameters.")
+        }
+        first = false
+        try await processor.process(parameters: params)
+        return outPB
+    }
+
+    private static func toAny(_ attrs: [String: any Sendable]) -> [String: Any] {
+        var out: [String: Any] = [:]
+        for (key, value) in attrs { out[key] = value }
+        return out
+    }
+
+    deinit { processor.endSession() }
+}
+#endif

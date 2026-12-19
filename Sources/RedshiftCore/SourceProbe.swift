@@ -82,7 +82,8 @@ public enum SourceProbe {
     /// `upscaleFactor` of 1 means no upscaling. A multiplier of 1 is allowed only
     /// when upscaling is on (upscale-only runs).
     public static func validate(_ a: SourceAnalysis, multiplier: Int, codec: OutputCodec,
-                                upscaleFactor: Int = 1) -> [ValidationIssue] {
+                                upscaleFactor: Int = 1, speed: Double = 1.0,
+                                motionBlur: Bool = false) -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
 
         if a.duration <= 0 {
@@ -122,10 +123,33 @@ public enum SourceProbe {
             }
         }
 
-        let multiplierOK = (multiplier == 1 && upscaling) || InterpolationOptions.multiplierRange.contains(multiplier)
+        let speedOK = InterpolationOptions.speeds.contains { abs($0 - speed) < 0.0001 }
+        if !speedOK {
+            issues.append(.init(severity: .blocker,
+                                message: "Speed \(speed)× isn't supported. Use 0.5× or 0.25× for slow motion, 2×, 4× or 8× for time-lapse, or 1×."))
+        }
+        // Time-lapse drops frames, so it ignores the interpolation multiplier.
+        let timeLapse = speed > 1.0001
+        let slowMotion = speed < 0.9999
+        let engineMultiplier = timeLapse ? 1 : multiplier
+        let multiplierOK = timeLapse
+            || (multiplier == 1 && upscaling)
+            || InterpolationOptions.multiplierRange.contains(multiplier)
         if !multiplierOK {
             issues.append(.init(severity: .blocker,
                                 message: "Speed-up factor \(multiplier)× is outside the supported range \(InterpolationOptions.multiplierRange.lowerBound)×–\(InterpolationOptions.multiplierRange.upperBound)×."))
+        }
+        if slowMotion && multiplier < 2 {
+            issues.append(.init(severity: .blocker,
+                                message: "Slow motion needs interpolation: use 2× or more."))
+        }
+        if motionBlur && !MotionBlurSupport.isSupported {
+            issues.append(.init(severity: .blocker,
+                                message: "Motion blur isn't supported on this Mac."))
+        }
+        if abs(speed - 1) > 0.0001 && a.hasAudio {
+            issues.append(.init(severity: .warning,
+                                message: timeLapse ? "Time-lapse drops frames and skips audio." : "Slow motion skips audio."))
         }
 
         let outW = a.width * (upscaling ? upscaleFactor : 1)
@@ -134,15 +158,18 @@ public enum SourceProbe {
             issues.append(.init(severity: .warning, message: "ProRes 422 at \(outW)×\(outH) produces very large files."))
         }
 
-        if multiplier > 1 {
-            let out = a.fps * Double(multiplier)
-            if out > 120 {
-                issues.append(.init(severity: .warning, message: "Output will be \(Int(out.rounded())) fps — most players and editors cap at 60 fps."))
-            }
-            let ticksPerFrame = Double(writerGrid) / out
+        // Output frame rate on the stretched (slow motion) or shortened
+        // (time-lapse) timeline.
+        let stride = timeLapse ? max(1, speed.rounded()) : 1.0
+        let outFPS = a.fps * Double(engineMultiplier) * speed / stride
+        if outFPS > 120 {
+            issues.append(.init(severity: .warning, message: "Output will be \(Int(outFPS.rounded())) fps — most players and editors cap at 60 fps."))
+        }
+        if engineMultiplier > 1 || slowMotion {
+            let ticksPerFrame = Double(writerGrid) / max(outFPS, 0.001)
             if abs(ticksPerFrame - ticksPerFrame.rounded()) > 0.001 {
                 issues.append(.init(severity: .warning,
-                                    message: "\(Int(out.rounded())) fps does not divide evenly into the file's 600-tick timeline, so frame spacing will be uneven by up to 1.7 ms."))
+                                    message: "\(Int(outFPS.rounded())) fps does not divide evenly into the file's 600-tick timeline, so frame spacing will be uneven by up to 1.7 ms."))
             }
         }
         if a.duration > 1800 {

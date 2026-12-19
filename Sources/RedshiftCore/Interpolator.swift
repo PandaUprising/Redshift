@@ -4,7 +4,7 @@ import VideoToolbox
 
 // MARK: - Options
 
-public enum OutputCodec: String, CaseIterable {
+public enum OutputCodec: String, CaseIterable, Codable {
     case hevc = "HEVC"
     case h264 = "H.264"
     case proRes422 = "ProRes 422"
@@ -29,10 +29,19 @@ public struct InterpolationOptions {
     public var overwrite: Bool = false
     /// Super Resolution scale factor. 1 turns upscaling off.
     public var upscaleFactor: Int = 1
+    /// VideoToolbox motion blur on the output frames (macOS 26 SDK+).
+    public var motionBlur: Bool = false
+    /// Motion blur strength, 1...100.
+    public var motionBlurStrength: Int = 50
+    /// Playback speed. 1 is normal; 0.5 and 0.25 are slow motion (needs
+    /// interpolation); 2, 4 and 8 are time-lapse (drops frames, no interpolation).
+    public var speed: Double = 1.0
 
     public init(multiplier: Int = 2, prioritizeQuality: Bool = true,
                 codec: OutputCodec = .hevc, quality: Double = 0.85,
-                overwrite: Bool = false, upscaleFactor: Int = 1) {
+                overwrite: Bool = false, upscaleFactor: Int = 1,
+                motionBlur: Bool = false, motionBlurStrength: Int = 50,
+                speed: Double = 1.0) {
         // The multiplier is checked by SourceProbe.validate; quality is clamped
         // here so an out-of-range AVQualityKey can never reach the writer.
         self.multiplier = multiplier
@@ -41,6 +50,9 @@ public struct InterpolationOptions {
         self.quality = min(max(quality, Self.qualityRange.lowerBound), Self.qualityRange.upperBound)
         self.overwrite = overwrite
         self.upscaleFactor = upscaleFactor
+        self.motionBlur = motionBlur
+        self.motionBlurStrength = min(max(motionBlurStrength, 1), 100)
+        self.speed = speed
     }
 
     /// The advertised presets; any integer in this range is accepted, so a
@@ -48,8 +60,11 @@ public struct InterpolationOptions {
     public static let presetMultipliers = [2, 4, 8]
     public static let multiplierRange = 2...8
     public static let qualityRange = 0.4...1.0
+    /// Playback speeds the engine accepts.
+    public static let speeds: [Double] = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0]
 
     public var isPreset: Bool { Self.presetMultipliers.contains(multiplier) }
+    public var isTimeLapse: Bool { speed > 1.0001 }
 }
 
 // MARK: - Report
@@ -62,11 +77,15 @@ public struct InterpolationReport {
     public var expectedFrames: Int = 0
     public var droppedFrames: Int = 0
     public var audioSamples: Int = 0
+    /// True when the audio track was copied as-is, without re-encoding.
+    public var audioCopied: Bool = false
     public var outputSizeBytes: Int = 0
     public var outputWidth: Int = 0
     public var outputHeight: Int = 0
     public var durationSeconds: Double = 0
     public var elapsedSeconds: Double = 0
+    public var speed: Double = 1.0
+    public var motionBlurApplied: Bool = false
     public var warnings: [String] = []
 
     public var isClean: Bool { droppedFrames == 0 }
@@ -87,6 +106,7 @@ public enum InterpolationError: LocalizedError {
     case cancelled
     case unsupportedUpscale
     case upscaleModelMissing
+    case unsupportedMotionBlur
 
     public var message: String { errorDescription ?? "unknown error" }
 
@@ -101,6 +121,7 @@ public enum InterpolationError: LocalizedError {
         case .cancelled: return "Interpolation cancelled."
         case .unsupportedUpscale: return "Super Resolution upscaling isn't supported on this Mac."
         case .upscaleModelMissing: return "The Super Resolution model isn't downloaded. Download it in the app first."
+        case .unsupportedMotionBlur: return "Motion blur isn't supported on this Mac."
         }
     }
 }
@@ -122,14 +143,21 @@ public final class Interpolator {
                     progress: @escaping (Double) -> Void) async throws -> InterpolationReport {
         let started = Date()
 
+        let speed = options.speed > 0 ? options.speed : 1.0
+        let timeLapse = speed > 1.0001
+        let timeLapseStride = timeLapse ? max(1, Int(speed.rounded())) : 1
         let doUpscale = options.upscaleFactor > 1
-        let mult = options.multiplier >= 2 ? options.multiplier : 1
+        // Time-lapse drops frames, so it never interpolates.
+        let mult = timeLapse ? 1 : (options.multiplier >= 2 ? options.multiplier : 1)
         let doFRC = mult >= 2
 
         if doFRC {
             guard VTFrameRateConversionConfiguration.isSupported else { throw InterpolationError.unsupported }
         }
-        if !doFRC && !doUpscale {
+        if options.motionBlur {
+            guard MotionBlurSupport.isSupported else { throw InterpolationError.unsupportedMotionBlur }
+        }
+        if !doFRC && !doUpscale && !timeLapse {
             throw InterpolationError.invalidInput("Nothing to do: turn on interpolation or upscaling.")
         }
 
@@ -162,12 +190,14 @@ public final class Interpolator {
             analysis = try await SourceProbe.analyse(input)
         }
         let issues = SourceProbe.validate(analysis, multiplier: options.multiplier,
-                                          codec: options.codec, upscaleFactor: options.upscaleFactor)
+                                          codec: options.codec, upscaleFactor: options.upscaleFactor,
+                                          speed: speed, motionBlur: options.motionBlur)
         let blockers = issues.filter { $0.severity == .blocker }.map { $0.message }
         if !blockers.isEmpty { throw InterpolationError.invalidInput(blockers.joined(separator: "\n")) }
 
         var report = InterpolationReport()
-        report.durationSeconds = duration.seconds
+        report.durationSeconds = duration.seconds / speed
+        report.speed = speed
         report.outputWidth = displayW * scale
         report.outputHeight = displayH * scale
         report.warnings = issues.filter { $0.severity == .warning }.map { $0.message }
@@ -226,6 +256,24 @@ public final class Interpolator {
         }
         defer { frcProcessor?.endSession() }
 
+        // MARK: Motion Blur (optional)
+        var blurStage: AnyObject?
+        var blurEnqueue: ((CVPixelBuffer, Double) async throws -> (buffer: CVPixelBuffer, seconds: Double)?)?
+        var blurFlush: (() async throws -> (buffer: CVPixelBuffer, seconds: Double)?)?
+        #if compiler(>=6.2)
+        if options.motionBlur {
+            let stage = try MotionBlurStage(width: outputWidth, height: outputHeight,
+                                            strength: options.motionBlurStrength)
+            blurStage = stage
+            blurEnqueue = { buffer, seconds in try await stage.enqueue(buffer, seconds: seconds) }
+            blurFlush = { try await stage.flush() }
+        }
+        #else
+        if options.motionBlur { throw InterpolationError.unsupportedMotionBlur }
+        #endif
+        defer { _ = blurStage }
+        let copiesAudio = abs(speed - 1) < 0.0001
+
         // MARK: Output location
         if FileManager.default.fileExists(atPath: output.path) {
             if options.overwrite {
@@ -245,8 +293,9 @@ public final class Interpolator {
             reader.add(vOut)
 
             var aOut: AVAssetReaderTrackOutput?
-            if let aTrack {
-                let o = AVAssetReaderTrackOutput(track: aTrack, outputSettings: nil) // pass-through
+            if let aTrack, copiesAudio {
+                // outputSettings nil = compressed samples pass through untouched.
+                let o = AVAssetReaderTrackOutput(track: aTrack, outputSettings: nil)
                 reader.add(o)
                 aOut = o
             }
@@ -271,12 +320,15 @@ public final class Interpolator {
             writer.add(vIn)
 
             var aIn: AVAssetWriterInput?
-            if let aTrack {
+            if let aTrack, copiesAudio {
+                // outputSettings nil = no re-encode; the source audio is copied.
                 let fd = try await aTrack.load(.formatDescriptions).first
                 let i = AVAssetWriterInput(mediaType: .audio, outputSettings: nil, sourceFormatHint: fd)
                 i.expectsMediaDataInRealTime = false
                 writer.add(i)
                 aIn = i
+            } else if aTrack != nil && !copiesAudio {
+                report.warnings.append("Audio is skipped when the speed changes.")
             }
 
             guard reader.startReading() else { throw InterpolationError.writerFailed(reader.error?.localizedDescription ?? "reader") }
@@ -324,11 +376,23 @@ public final class Interpolator {
                 report.outputFrames += 1
             }
 
+            /// Sends a finished output frame through motion blur when it is on.
+            func emit(_ buffer: CVPixelBuffer, at seconds: Double) async throws {
+                if let enqueue = blurEnqueue {
+                    if let done = try await enqueue(buffer, seconds) {
+                        try append(done.buffer, at: done.seconds)
+                    }
+                } else {
+                    try append(buffer, at: seconds)
+                }
+            }
+
             // MARK: Audio
             // Audio is written first and marked finished before video starts. The
             // writer then accepts video without waiting for audio to interleave.
             // (Pumping audio and video together deadlocked the writer on some clips.)
             if let aOut, let aIn {
+                var copied = true
                 while let sb = aOut.copyNextSampleBuffer() {
                     if Task.isCancelled { throw InterpolationError.cancelled }
                     try waitForSpace(on: aIn)
@@ -336,22 +400,31 @@ public final class Interpolator {
                         report.audioSamples += 1
                     } else {
                         report.warnings.append("Audio track could not be written; it was skipped.")
+                        copied = false
                         break
                     }
                 }
                 aIn.markAsFinished()
+                report.audioCopied = copied && report.audioSamples > 0
             }
 
             // MARK: Video
             let phases: [Double] = doFRC ? (1..<mult).map { Double($0) / Double(mult) } : []
             var previous: (buffer: CVPixelBuffer, seconds: Double)?
             var sourceFrames = 0
-            let expectedSource = max(1, analysis.estimatedFrames)
+            let expectedSource = max(1, analysis.estimatedFrames / timeLapseStride)
+            var sourceIndex = 0
 
             while let sb = vOut.copyNextSampleBuffer() {
                 if Task.isCancelled { throw InterpolationError.cancelled }
                 guard let current = CMSampleBufferGetImageBuffer(sb) else { continue }
-                let seconds = max(0, CMSampleBufferGetPresentationTimeStamp(sb).seconds - offset)
+                sourceIndex += 1
+                // Time-lapse keeps every Nth source frame and throws the rest away.
+                if timeLapse && (sourceIndex - 1) % timeLapseStride != 0 { continue }
+                // Output time runs at 1/speed of source time: slow motion stretches
+                // the clip, time-lapse shortens it.
+                let rawSeconds = max(0, CMSampleBufferGetPresentationTimeStamp(sb).seconds - offset)
+                let seconds = rawSeconds / speed
                 sourceFrames += 1
 
                 // Stage 1: super resolution turns the source frame into a bigger one.
@@ -362,7 +435,7 @@ public final class Interpolator {
 
                 // Stage 2: frame-rate conversion (or just emit the frame).
                 if let prev = previous, doFRC, let oc = frcProcessor, let opool = frcPool {
-                    try append(prev.buffer, at: prev.seconds)
+                    try await emit(prev.buffer, at: prev.seconds)
 
                     let delta = max(0, seconds - prev.seconds)
                     var destFrames: [VTFrameProcessorFrame] = []
@@ -396,18 +469,22 @@ public final class Interpolator {
                     try await oc.process(parameters: params)
 
                     for (i, f) in destFrames.enumerated() {
-                        try append(f.buffer, at: prev.seconds + delta * phases[i])
+                        try await emit(f.buffer, at: prev.seconds + delta * phases[i])
                     }
                 } else if let prev = previous {
-                    try append(prev.buffer, at: prev.seconds)
+                    try await emit(prev.buffer, at: prev.seconds)
                 }
 
                 previous = (frameBuffer, seconds)
                 progress(min(1, Double(sourceFrames) / Double(expectedSource)))
             }
 
-            if let last = previous { try append(last.buffer, at: last.seconds) }
+            if let last = previous { try await emit(last.buffer, at: last.seconds) }
+            if let flush = blurFlush, let done = try await flush() {
+                try append(done.buffer, at: done.seconds)
+            }
             vIn.markAsFinished()
+            report.motionBlurApplied = options.motionBlur
             report.sourceFrames = sourceFrames
             report.expectedFrames = sourceFrames + (mult - 1) * max(0, sourceFrames - 1)
             report.generatedFrames = report.outputFrames - sourceFrames

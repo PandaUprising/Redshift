@@ -11,8 +11,7 @@ locally to preview what the next release would say:
 Version rules:
   - First release: uses VERSION from build.sh (e.g. v1.0).
   - After that: bumps the patch number for each release that has new commits
-    (v1.0 -> v1.0.1 -> v1.0.2 ...). Push v1.1 in build.sh when you want a
-    minor version.
+    (v1.0 -> v1.0.1 -> v1.0.2 ...). Edit VERSION when you want a minor version.
 """
 
 import argparse
