@@ -301,70 +301,56 @@ public final class Interpolator {
                 return CMTimeMake(value: tick, timescale: grid)
             }
 
-            /// Appends a video frame. While the writer's video queue is full, audio
-            /// keeps flowing so the writer can interleave and drain. Without that a
-            /// full video queue would block forever waiting for audio that never comes.
-            func append(_ buffer: CVPixelBuffer, at seconds: Double) throws {
+            // The writer's queue fills up; readiness comes back once it drains. Without
+            // a ceiling here a stalled writer would hang the job forever instead of
+            // reporting a failure.
+            func waitForSpace(on input: AVAssetWriterInput) throws {
                 var waited = 0.0
-                while !vIn.isReadyForMoreMediaData {
+                while !input.isReadyForMoreMediaData {
                     if Task.isCancelled { throw InterpolationError.cancelled }
-                    try pumpAudio()
                     Thread.sleep(forTimeInterval: 0.005)
                     waited += 0.005
                     if waited > 30 {
                         throw InterpolationError.writerFailed("the writer stopped accepting frames after 30 s")
                     }
                 }
+            }
+
+            func append(_ buffer: CVPixelBuffer, at seconds: Double) throws {
+                try waitForSpace(on: vIn)
                 if !adaptor.append(buffer, withPresentationTime: stamp(seconds)) {
                     throw InterpolationError.appendFailed("the writer rejected a frame at \(seconds)s")
                 }
                 report.outputFrames += 1
             }
 
-            // MARK: Video + audio
+            // MARK: Audio
+            // Audio is written first and marked finished before video starts. The
+            // writer then accepts video without waiting for audio to interleave.
+            // (Pumping audio and video together deadlocked the writer on some clips.)
+            if let aOut, let aIn {
+                while let sb = aOut.copyNextSampleBuffer() {
+                    if Task.isCancelled { throw InterpolationError.cancelled }
+                    try waitForSpace(on: aIn)
+                    if aIn.append(sb) {
+                        report.audioSamples += 1
+                    } else {
+                        report.warnings.append("Audio track could not be written; it was skipped.")
+                        break
+                    }
+                }
+                aIn.markAsFinished()
+            }
+
+            // MARK: Video
             let phases: [Double] = doFRC ? (1..<mult).map { Double($0) / Double(mult) } : []
             var previous: (buffer: CVPixelBuffer, seconds: Double)?
             var sourceFrames = 0
             let expectedSource = max(1, analysis.estimatedFrames)
 
-            // Read audio and video together. Audio is pumped whenever its input is
-            // ready, including while video waits for space in the writer, so the
-            // writer can always interleave and drain both tracks.
-            var pendingVideo: CMSampleBuffer? = vOut.copyNextSampleBuffer()
-            var audioFinished = (aOut == nil || aIn == nil)
-            var audioBroken = (aOut == nil || aIn == nil)
-
-            func pumpAudio() throws {
-                guard let aOut, let aIn, !audioFinished, !audioBroken else { return }
-                while aIn.isReadyForMoreMediaData {
-                    guard let sb = aOut.copyNextSampleBuffer() else {
-                        audioFinished = true
-                        return
-                    }
-                    if aIn.append(sb) {
-                        report.audioSamples += 1
-                    } else {
-                        report.warnings.append("Audio track could not be written; it was skipped.")
-                        audioBroken = true
-                        return
-                    }
-                }
-            }
-
-            while pendingVideo != nil || !audioFinished {
+            while let sb = vOut.copyNextSampleBuffer() {
                 if Task.isCancelled { throw InterpolationError.cancelled }
-                try pumpAudio()
-
-                guard let sb = pendingVideo else {
-                    if audioFinished || audioBroken { break }
-                    Thread.sleep(forTimeInterval: 0.005)
-                    continue
-                }
-                pendingVideo = nil
-                guard let current = CMSampleBufferGetImageBuffer(sb) else {
-                    pendingVideo = vOut.copyNextSampleBuffer()
-                    continue
-                }
+                guard let current = CMSampleBufferGetImageBuffer(sb) else { continue }
                 let seconds = max(0, CMSampleBufferGetPresentationTimeStamp(sb).seconds - offset)
                 sourceFrames += 1
 
@@ -418,26 +404,10 @@ public final class Interpolator {
 
                 previous = (frameBuffer, seconds)
                 progress(min(1, Double(sourceFrames) / Double(expectedSource)))
-                pendingVideo = vOut.copyNextSampleBuffer()
             }
 
             if let last = previous { try append(last.buffer, at: last.seconds) }
             vIn.markAsFinished()
-
-            // Drain any audio left after the last video frame. Video is marked
-            // finished first so the writer no longer waits for it.
-            var audioWait = 0.0
-            while !audioFinished && !audioBroken {
-                if Task.isCancelled { throw InterpolationError.cancelled }
-                try pumpAudio()
-                if audioFinished || audioBroken { break }
-                Thread.sleep(forTimeInterval: 0.005)
-                audioWait += 0.005
-                if audioWait > 30 {
-                    throw InterpolationError.writerFailed("the writer stopped accepting audio after 30 s")
-                }
-            }
-            aIn?.markAsFinished()
             report.sourceFrames = sourceFrames
             report.expectedFrames = sourceFrames + (mult - 1) * max(0, sourceFrames - 1)
             report.generatedFrames = report.outputFrames - sourceFrames
