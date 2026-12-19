@@ -12,7 +12,7 @@
 ![macOS 15.4+](https://img.shields.io/badge/macOS-15.4%2B-000000?logo=apple)
 ![Apple Silicon](https://img.shields.io/badge/arch-arm64-3b6f9f)
 ![Swift 6](https://img.shields.io/badge/Swift-6-f05732?logo=swift&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-23-4b8b74)
+![Tests](https://img.shields.io/badge/tests-24-4b8b74)
 [![Licence](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 
 </div>
@@ -21,8 +21,9 @@ Inbetween makes a clip smoother, sharper, or both:
 
 - **Smooth** — frame interpolation to 2×, 4× or 8× from the presets, or any
   factor from 2 to 8.
-- **Sharpen** — ML Super Resolution upscaling for clips up to 1080p (macOS 26+
-  and a one-time Apple model download).
+- **Sharpen** — ML Super Resolution upscaling for clips up to 1080p, landscape
+  (1920 × 1080) or portrait (1080 × 1920), at 2× or 4× (macOS 26+ and a one-time
+  Apple model download).
 - **Both** — upscale first, then interpolate.
 
 It uses Apple's VideoToolbox `VTFrameProcessor` pipeline, the same technology
@@ -81,7 +82,7 @@ keeps the source codec and container by default, at high quality.
 | Mode | What it does |
 |---|---|
 | **Smooth** | Frame interpolation only, at the factor you pick |
-| **Sharpen** | ML upscale only (up to 1920 × 1080 input, macOS 26+) |
+| **Sharpen** | ML upscale only, 2× or 4× (up to 1080p, landscape or portrait; macOS 26+) |
 | **Both** | Upscale first, then interpolate the bigger frames |
 
 The window has two parts:
@@ -179,7 +180,7 @@ prints each step.
 swift test
 ```
 
-Twenty-three tests, in two layers:
+Twenty-four tests, in two layers:
 
 1. **Pure logic** — validation rules, codec settings, the frame-count maths.
    Runs anywhere, instantly.
@@ -276,9 +277,13 @@ allowed but warned about, since most players and editors cap at 60 fps.
 - Video tracks with variable frame rates are treated as their nominal rate.
 - No Motion Blur processor yet, although the same SDK exposes
   `VTMotionBlurConfiguration`.
-- Super Resolution needs macOS 26 or later, Apple Silicon, clips up to
-  1920 × 1080, and a one-time model download. The CLI fails with a clear
+- Super Resolution needs macOS 26 or later, Apple Silicon, clips up to 1080p
+  (landscape 1920 × 1080, or portrait 1080 × 1920 which is rotated during
+  upscaling), and a one-time model download. The CLI fails with a clear
   message if the model is missing; download it in the app first.
+- Both 2× and 4× are always offered. If the Mac's hardware only supports one
+  of them natively, the other is made with a second pass or a high-quality
+  resize, which takes a little longer.
 - Not signed with a developer certificate, so Gatekeeper will complain if you
   share the built app.
 - Liquid Glass surfaces need macOS 26 or later. On older macOS versions the app

@@ -112,8 +112,8 @@ final class Model: ObservableObject {
     /// Upscale factor actually sent to the engine (1 for smooth-only runs).
     var effectiveUpscale: Int { mode == .smooth ? 1 : upscaleFactor }
 
-    var outputWidth: Int { (analysis?.width ?? 0) * effectiveUpscale }
-    var outputHeight: Int { (analysis?.height ?? 0) * effectiveUpscale }
+    var outputWidth: Int { (analysis?.displayWidth ?? 0) * effectiveUpscale }
+    var outputHeight: Int { (analysis?.displayHeight ?? 0) * effectiveUpscale }
 
     var fpsOut: Int {
         Int(((analysis?.fps ?? 0) * Double(effectiveMultiplier)).rounded())
@@ -298,9 +298,9 @@ final class Model: ObservableObject {
             if !running { upscaleState = .unsupported }
             return
         }
-        let factors = UpscaleSupport.availableScaleFactors
+        let factors = UpscaleSupport.offeredScaleFactors
         if !factors.isEmpty && !factors.contains(upscaleFactor) {
-            upscaleFactor = factors[0]
+            upscaleFactor = factors.contains(2) ? 2 : factors[0]
         }
         guard let a = analysis else { return }
         let state = UpscaleSupport.modelState(width: a.width, height: a.height, scaleFactor: upscaleFactor)

@@ -150,6 +150,9 @@ public final class Interpolator {
         let scale = doUpscale ? options.upscaleFactor : 1
         let outputWidth = width * scale
         let outputHeight = height * scale
+        // Report sizes the way the clip is shown on screen (rotation applied).
+        let displayW = Int((abs(size.width * transform.a) + abs(size.height * transform.c)).rounded())
+        let displayH = Int((abs(size.width * transform.b) + abs(size.height * transform.d)).rounded())
 
         // MARK: Validate before doing any work
         let analysis: SourceAnalysis
@@ -165,74 +168,31 @@ public final class Interpolator {
 
         var report = InterpolationReport()
         report.durationSeconds = duration.seconds
-        report.outputWidth = outputWidth
-        report.outputHeight = outputHeight
+        report.outputWidth = displayW * scale
+        report.outputHeight = displayH * scale
         report.warnings = issues.filter { $0.severity == .warning }.map { $0.message }
 
         var pixelFormat: OSType = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
 
         // MARK: Super Resolution (optional, macOS 26+)
         var upscaleFrame: ((CVPixelBuffer, CMTime) async throws -> CVPixelBuffer)?
-        var srProcessor: VTFrameProcessor?
+        var srStage: AnyObject?
         #if compiler(>=6.2)
         if doUpscale {
             guard #available(macOS 26.0, *) else { throw InterpolationError.unsupportedUpscale }
-            guard let srConfig = VTSuperResolutionScalerConfiguration(
-                frameWidth: width,
-                frameHeight: height,
-                scaleFactor: options.upscaleFactor,
-                inputType: .video,
-                usePrecomputedFlow: false,
-                qualityPrioritization: .normal,
-                revision: VTSuperResolutionScalerConfiguration.defaultRevision
-            ) else {
-                throw InterpolationError.badConfiguration("\(width)×\(height) can't be upscaled by \(options.upscaleFactor)×.")
-            }
-            guard srConfig.configurationModelStatus == .ready else {
-                throw InterpolationError.upscaleModelMissing
-            }
-            let srFmtValue = srConfig.sourcePixelBufferAttributes[kCVPixelBufferPixelFormatTypeKey as String]
-            pixelFormat = (srFmtValue as? [OSType])?.first ??
-                          (srFmtValue as? OSType) ??
-                          pixelFormat
-            var srPoolOut: CVPixelBufferPool?
-            let srStatus = CVPixelBufferPoolCreate(nil, nil, srConfig.destinationPixelBufferAttributes as CFDictionary, &srPoolOut)
-            guard srStatus == kCVReturnSuccess, let srPool = srPoolOut else {
-                throw InterpolationError.badConfiguration("Could not create an upscale pixel buffer pool.")
-            }
-            let processorSR = VTFrameProcessor()
-            try processorSR.startSession(configuration: srConfig)
-            srProcessor = processorSR
-            var prevSrc: VTFrameProcessorFrame?
-            var prevOut: VTFrameProcessorFrame?
+            let stage = try SuperResolutionStage(width: width, height: height,
+                                                 scaleFactor: options.upscaleFactor)
+            srStage = stage
+            pixelFormat = stage.inputPixelFormat
             upscaleFrame = { buffer, time in
-                guard let srcFrame = VTFrameProcessorFrame(buffer: buffer, presentationTimeStamp: time) else {
-                    throw InterpolationError.badConfiguration("Could not describe a source frame for upscaling.")
-                }
-                var pb: CVPixelBuffer?
-                let status = CVPixelBufferPoolCreatePixelBuffer(nil, srPool, &pb)
-                guard status == kCVReturnSuccess, let outPB = pb,
-                      let dstFrame = VTFrameProcessorFrame(buffer: outPB, presentationTimeStamp: time),
-                      let params = VTSuperResolutionScalerParameters(
-                        sourceFrame: srcFrame,
-                        previousFrame: prevSrc,
-                        previousOutputFrame: prevOut,
-                        opticalFlow: nil,
-                        submissionMode: prevSrc == nil ? .random : .sequential,
-                        destinationFrame: dstFrame
-                      ) else {
-                    throw InterpolationError.badConfiguration("Could not build upscale parameters.")
-                }
-                try await processorSR.process(parameters: params)
-                prevSrc = srcFrame
-                prevOut = dstFrame
-                return outPB
+                try await stage.process(buffer: buffer, time: time)
             }
         }
         #else
         if doUpscale { throw InterpolationError.unsupportedUpscale }
         #endif
-        defer { srProcessor?.endSession() }
+        // Keep the stage alive until the run ends.
+        defer { _ = srStage }
 
         // MARK: Frame Rate Conversion (optional)
         var frcProcessor: VTFrameProcessor?

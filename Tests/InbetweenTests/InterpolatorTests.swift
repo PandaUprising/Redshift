@@ -184,6 +184,16 @@ final class InterpolatorTests: XCTestCase {
                       "upscaling should warn that it takes longer")
     }
 
+    func testPortraitUpscaleDimensions() {
+        let portrait = SourceProbe.validate(analysis(fps: 30, width: 1080, height: 1920), multiplier: 2, codec: .hevc, upscaleFactor: 2)
+        XCTAssertFalse(portrait.contains { $0.message.contains("Upscaling works on clips up to") },
+                       "portrait 1080 × 1920 should be accepted")
+
+        let tooBig = SourceProbe.validate(analysis(fps: 30, width: 1440, height: 2560), multiplier: 2, codec: .hevc, upscaleFactor: 2)
+        XCTAssertTrue(tooBig.contains { $0.severity == .blocker && $0.message.contains("Upscaling works on clips up to") },
+                      "a portrait clip over 1080p should be blocked")
+    }
+
     func testUpscaleSupportMatchesMachine() {
         if UpscaleSupport.isSupported {
             XCTAssertFalse(UpscaleSupport.availableScaleFactors.isEmpty,

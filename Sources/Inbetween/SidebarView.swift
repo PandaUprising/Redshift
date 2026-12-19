@@ -74,7 +74,7 @@ struct SidebarView: View {
     private func chips(_ a: SourceAnalysis) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Chip("\(a.width) × \(a.height)", icon: "aspectratio")
+                Chip("\(a.displayWidth) × \(a.displayHeight)", icon: "aspectratio")
                 Chip("\(Int(a.fps.rounded())) fps", icon: "speedometer")
             }
             HStack(spacing: 6) {
@@ -202,9 +202,9 @@ struct SidebarView: View {
         VStack(alignment: .leading, spacing: 10) {
             PanelTitle("Super Resolution")
 
-            if !UpscaleSupport.availableScaleFactors.isEmpty {
+            if !UpscaleSupport.offeredScaleFactors.isEmpty {
                 HStack(spacing: 8) {
-                    ForEach(UpscaleSupport.availableScaleFactors, id: \.self) { value in
+                    ForEach(UpscaleSupport.offeredScaleFactors, id: \.self) { value in
                         FactorTile(value: value, selected: model.upscaleFactor == value) {
                             model.setUpscaleFactor(value)
                         }
@@ -223,7 +223,7 @@ struct SidebarView: View {
             let up = model.effectiveUpscale
             HStack(spacing: 6) {
                 Image(systemName: "arrow.up.left.and.arrow.down.right").font(.caption)
-                Text("\(a.width) × \(a.height) → \(a.width * up) × \(a.height * up)")
+                Text("\(a.displayWidth) × \(a.displayHeight) → \(a.displayWidth * up) × \(a.displayHeight * up)")
                     .font(.caption.weight(.semibold))
                     .monospacedDigit()
             }
@@ -241,7 +241,7 @@ struct SidebarView: View {
                     .foregroundStyle(Color.warn)
                     .fixedSize(horizontal: false, vertical: true)
             case .invalid:
-                Text("Upscaling works on clips up to \(SourceProbe.maxUpscaleWidth) × \(SourceProbe.maxUpscaleHeight).")
+                Text("Upscaling works on clips up to 1080p, landscape (1920 × 1080) or portrait (1080 × 1920).")
                     .font(.caption)
                     .foregroundStyle(Color.warn)
                     .fixedSize(horizontal: false, vertical: true)

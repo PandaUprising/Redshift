@@ -104,13 +104,13 @@ public enum SourceProbe {
             if !UpscaleSupport.isSupported {
                 issues.append(.init(severity: .blocker,
                                     message: "Super Resolution upscaling isn't supported on this Mac."))
-            } else if !UpscaleSupport.availableScaleFactors.contains(upscaleFactor) {
+            } else if UpscaleSupport.firstPassFactor(scaleFactor: upscaleFactor) == nil {
                 issues.append(.init(severity: .blocker,
                                     message: "\(upscaleFactor)× upscaling isn't supported on this Mac."))
             }
-            if a.width > maxUpscaleWidth || a.height > maxUpscaleHeight {
+            if !UpscaleSupport.fits(width: a.width, height: a.height) {
                 issues.append(.init(severity: .blocker,
-                                    message: "Upscaling works on clips up to \(maxUpscaleWidth) × \(maxUpscaleHeight); this clip is \(a.width) × \(a.height)."))
+                                    message: "Upscaling works on clips up to 1080p, landscape (1920 × 1080) or portrait (1080 × 1920); this clip is \(a.width) × \(a.height)."))
             } else {
                 let outW = a.width * upscaleFactor, outH = a.height * upscaleFactor
                 if outW > maxSupportedDimension || outH > maxSupportedDimension {
