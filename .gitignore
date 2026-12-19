@@ -1,8 +1,9 @@
 # Build artefacts
 .build/
-Inbetween.app/
-Inbetween.dmg
+Redshift.app/
+Redshift.dmg
 dist/
+Icons/Redshift.icns
 *.tmp
 
 # macOS noise

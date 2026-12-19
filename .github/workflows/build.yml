@@ -44,20 +44,20 @@ jobs:
       - name: Run the test suite
         run: swift test
 
-      - name: Bundle Inbetween.app
+      - name: Bundle Redshift.app
         run: ./build.sh
 
-      - name: Package Inbetween.dmg
+      - name: Package Redshift.dmg
         run: ./scripts/make_dmg.sh
 
       - name: Upload the dmg as a build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: inbetween-dmg
-          path: Inbetween.dmg
+          name: redshift-dmg
+          path: Redshift.dmg
 
       - name: Publish a release with an auto changelog
         if: github.event_name == 'push' || github.event.inputs.publish_release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/make_release.py --dmg Inbetween.dmg
+        run: python3 scripts/make_release.py --dmg Redshift.dmg

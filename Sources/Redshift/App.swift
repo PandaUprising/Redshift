@@ -1,10 +1,10 @@
 import SwiftUI
 import AVFoundation
 import UniformTypeIdentifiers
-import InbetweenCore
+import RedshiftCore
 
 /*
-  Inbetween — frame interpolation for macOS using VideoToolbox's
+  Redshift — frame interpolation for macOS using VideoToolbox's
   VTFrameRateConversion processor.
 
   One workspace window:
@@ -12,11 +12,11 @@ import InbetweenCore
     - right canvas: preview with wipe, floating transport, result card
 */
 @main
-struct InbetweenApp: App {
+struct RedshiftApp: App {
     @StateObject private var model = Model()
 
     var body: some Scene {
-        WindowGroup("Inbetween") {
+        WindowGroup("Redshift") {
             RootView(model: model)
                 .frame(minWidth: 760, minHeight: 520)
         }

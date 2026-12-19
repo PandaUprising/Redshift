@@ -2,7 +2,7 @@ import XCTest
 import AVFoundation
 import CoreMedia
 import VideoToolbox
-import InbetweenCore
+import RedshiftCore
 
 /*
   Two layers:
@@ -21,13 +21,13 @@ final class InterpolatorTests: XCTestCase {
     private var tempDir: URL!
 
     static let fixtures = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent()          // Tests/InbetweenTests
+        .deletingLastPathComponent()          // Tests/RedshiftTests
         .deletingLastPathComponent()          // Tests
         .appendingPathComponent("Fixtures")
 
     override func setUpWithError() throws {
         tempDir = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("inbetween-tests-\(UUID().uuidString)")
+            .appendingPathComponent("redshift-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
     }
 

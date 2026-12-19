@@ -1,7 +1,7 @@
 import AVFoundation
 import AppKit
 import UniformTypeIdentifiers
-import InbetweenCore
+import RedshiftCore
 import SwiftUI
 
 /*

@@ -1,14 +1,14 @@
 <div align="center">
 
-<img src="Icons/Inbetween.iconset/icon_256x256.png" alt="Inbetween icon" width="112" />
+<img src="Icons/Redshift.iconset/icon_256x256.png" alt="Redshift icon" width="112" />
 
-# Inbetween
+# Redshift
 
-**Frame-rate interpolation for macOS, straight from the video chip.**
+**Frame-rate interpolation and ML upscaling for macOS, straight from the video chip.**
 
-[![Build](https://github.com/PandaUprising/InBetween/actions/workflows/build.yml/badge.svg)](https://github.com/PandaUprising/InBetween/actions/workflows/build.yml)
-[![Release](https://img.shields.io/github/v/release/PandaUprising/InBetween?display_name=tag)](https://github.com/PandaUprising/InBetween/releases)
-[![Downloads](https://img.shields.io/github/downloads/PandaUprising/InBetween/total)](https://github.com/PandaUprising/InBetween/releases)
+[![Build](https://github.com/PandaUprising/Redshift/actions/workflows/build.yml/badge.svg)](https://github.com/PandaUprising/Redshift/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/PandaUprising/Redshift?display_name=tag)](https://github.com/PandaUprising/Redshift/releases)
+[![Downloads](https://img.shields.io/github/downloads/PandaUprising/Redshift/total)](https://github.com/PandaUprising/Redshift/releases)
 ![macOS 15.4+](https://img.shields.io/badge/macOS-15.4%2B-000000?logo=apple)
 ![Apple Silicon](https://img.shields.io/badge/arch-arm64-3b6f9f)
 ![Swift 6](https://img.shields.io/badge/Swift-6-f05732?logo=swift&logoColor=white)
@@ -17,7 +17,7 @@
 
 </div>
 
-Inbetween makes a clip smoother, sharper, or both:
+Redshift makes a clip smoother, sharper, or both:
 
 - **Smooth** — frame interpolation to 2×, 4× or 8× from the presets, or any
   factor from 2 to 8.
@@ -37,7 +37,7 @@ One engine, two front ends — a SwiftUI app and a CLI for batch jobs.
 |---|---|
 | **Platform** | macOS 15.4+ on Apple Silicon |
 | **Toolchain** | Swift 6, Swift 5 language mode |
-| **Dependencies** | none beyond the macOS SDK (`ffmpeg` is optional, for the app icon) |
+| **Dependencies** | none beyond the macOS SDK (`ffmpeg` is optional, for test fixtures) |
 | **Licence** | MIT |
 
 ## Contents
@@ -57,18 +57,18 @@ One engine, two front ends — a SwiftUI app and a CLI for batch jobs.
 ## Quick start
 
 ```bash
-git clone https://github.com/PandaUprising/InBetween.git
-cd InBetween
+git clone https://github.com/PandaUprising/Redshift.git
+cd Redshift
 ./build.sh
-open Inbetween.app
+open Redshift.app
 ```
 
 `build.sh` compiles the package in release mode and wraps the binary into a
-double-clickable `Inbetween.app` bundle.
+double-clickable `Redshift.app` bundle.
 
 > **First launch:** the build is not signed with an Apple developer
 > certificate, so Gatekeeper will ask you to confirm. Right-click → **Open**,
-> or run `xattr -dr com.apple.quarantine Inbetween.app`.
+> or run `xattr -dr com.apple.quarantine Redshift.app`.
 
 ---
 
@@ -132,15 +132,15 @@ Useful for batch jobs, or when you want the result without opening a window:
 ```bash
 swift build -c release
 
-.build/release/inbetween-cli --list clip.mp4
-.build/release/inbetween-cli --input clip.mp4 --output clip_3x.mov --multiplier 3
-.build/release/inbetween-cli --input clip.mp4 --codec h264 --quality 0.9 --fast
-.build/release/inbetween-cli --input a.mp4 --input b.mp4 --multiplier 2   # batch
+.build/release/redshift-cli --list clip.mp4
+.build/release/redshift-cli --input clip.mp4 --output clip_3x.mov --multiplier 3
+.build/release/redshift-cli --input clip.mp4 --codec h264 --quality 0.9 --fast
+.build/release/redshift-cli --input a.mp4 --input b.mp4 --multiplier 2   # batch
 ```
 
 | Option | Meaning |
 |---|---|
-| `--input <file>` | Repeatable. Bare paths also work: `inbetween-cli clip.mp4` |
+| `--input <file>` | Repeatable. Bare paths also work: `redshift-cli clip.mp4` |
 | `--output <file>` | Defaults to `<input>.<N>x.mov`, or `.mp4` for H.264 |
 | `--multiplier <N>` | Speed-up factor, 2–8. Presets are 2×, 4× and 8×. Default `2`. Use `1` with `--upscale` for upscale only |
 | `--upscale <N>` | Super Resolution scale factor (macOS 26+, model must already be downloaded) |
@@ -202,22 +202,22 @@ the end-to-end tests skip instead of failing.
 ## Project layout
 
 ```
-Sources/InbetweenCore/     the engine
+Sources/RedshiftCore/     the engine
   SourceProbe.swift        analysis + validation
   Interpolator.swift       the VideoToolbox pipeline (upscale, interpolate, or both)
   Upscaler.swift           Super Resolution support and model download
-Sources/Inbetween/         the SwiftUI app
+Sources/Redshift/         the SwiftUI app
   App.swift                window, toolbar, menus
   SidebarView.swift        source card, settings, result, run button
   CanvasView.swift         preview stage, transport, player sync
   Model.swift              app state
   Design.swift             glass surfaces and small controls
   Playback.swift           player and wipe views
-Sources/InbetweenCLI/      the command-line front end
-Tests/InbetweenTests/      the XCTest suite
+Sources/RedshiftCLI/      the command-line front end
+Tests/RedshiftTests/      the XCTest suite
 Tests/Fixtures/            tiny clips the suite runs against (generated)
 Icons/                     the app icon and its iconset
-build.sh                   compile + bundle into Inbetween.app
+build.sh                   compile + bundle into Redshift.app
 VERSION                    current version number
 scripts/                   make_dmg.sh, make_release.py, make_fixtures.sh
 ```
@@ -237,15 +237,15 @@ Or from the **Actions** tab: *build* → **Run workflow**. Pushing a tag that
 starts with `v` (`git tag v1.2 && git push --tags`) runs the same workflow and
 publishes automatically.
 
-The workflow generates the fixtures, runs the tests, builds `Inbetween.app`,
-packages `Inbetween.dmg`, uploads it as an artifact, and — only when
+The workflow generates the fixtures, runs the tests, builds `Redshift.app`,
+packages `Redshift.dmg`, uploads it as an artifact, and — only when
 `publish_release` is set — publishes a release with a changelog generated from
 the commits since the last release.
 
 Preview a release without publishing it:
 
 ```bash
-python3 scripts/make_release.py --dmg Inbetween.dmg --dry-run
+python3 scripts/make_release.py --dmg Redshift.dmg --dry-run
 ```
 
 Version numbers come from the `VERSION` file for the first release (`v1.0`);
@@ -260,7 +260,7 @@ each later release with new commits bumps the patch number automatically. Edit
 600-tick grid. When the target frame rate does not divide evenly into 600
 (24 fps at 3× = 72 fps, for example), frame spacing alternates between two
 ticks — the average is correct, but the interval is not perfectly even.
-Inbetween warns you about this up front for the clip you picked.
+Redshift warns you about this up front for the clip you picked.
 
 **Frame-count contract.** The processor emits
 `source + (multiplier − 1) × (source − 1)` frames. A single-frame clip produces

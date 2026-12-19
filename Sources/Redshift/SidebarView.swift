@@ -1,6 +1,6 @@
 import SwiftUI
 import AppKit
-import InbetweenCore
+import RedshiftCore
 
 struct SidebarView: View {
     @ObservedObject var model: Model

@@ -1,13 +1,13 @@
 import Foundation
-import InbetweenCore
+import RedshiftCore
 
 /*
-  Inbetween CLI — batch interpolation without the GUI.
+  Redshift CLI — batch interpolation without the GUI.
 
-    inbetween-cli --input clip.mp4
-    inbetween-cli --input clip.mp4 --multiplier 3 --codec hevc --quality 0.9
-    inbetween-cli --input clip.mp4 --output out.mov --fast --overwrite
-    inbetween-cli --list  clip.mp4            # analysis only, no work
+    redshift-cli --input clip.mp4
+    redshift-cli --input clip.mp4 --multiplier 3 --codec hevc --quality 0.9
+    redshift-cli --input clip.mp4 --output out.mov --fast --overwrite
+    redshift-cli --list  clip.mp4            # analysis only, no work
 
   Exit codes: 0 all files succeeded, 1 a job failed, 2 bad arguments.
 */
@@ -33,7 +33,7 @@ func die(_ message: String) -> Never {
 
 func usage() -> Never {
     print("""
-    inbetween-cli \(cliVersion) [options]
+    redshift-cli \(cliVersion) [options]
 
       --input <file>        repeatable; processes each file in turn
       --output <file>       default: <input>.<N>x.mov (.mp4 for h264)
@@ -93,7 +93,7 @@ while i < raw.count {
         exit(0)
     case "--help", "-h": usage()
     default:
-        // Bare paths are accepted as inputs, so `inbetween-cli clip.mp4` works.
+        // Bare paths are accepted as inputs, so `redshift-cli clip.mp4` works.
         if !token.hasPrefix("-") { args.inputs.append(token) }
         else { die("unknown option '\(token)'") }
     }

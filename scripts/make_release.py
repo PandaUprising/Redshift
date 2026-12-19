@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-Publish a GitHub release for Inbetween: work out the version, write the
-changelog from the commits since the last release, and attach Inbetween.dmg.
+Publish a GitHub release for Redshift: work out the version, write the
+changelog from the commits since the last release, and attach Redshift.dmg.
 
 Runs on GitHub Actions after the .dmg has been built. It is also safe to run
 locally to preview what the next release would say:
 
-    python3 scripts/make_release.py --dmg Inbetween.dmg --dry-run
+    python3 scripts/make_release.py --dmg Redshift.dmg --dry-run
 
 Version rules:
   - First release: uses VERSION from build.sh (e.g. v1.0).
@@ -125,7 +125,7 @@ def build_changelog(commits):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dmg", default="Inbetween.dmg", help="path to the packaged .dmg")
+    parser.add_argument("--dmg", default="Redshift.dmg", help="path to the packaged .dmg")
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"))
     parser.add_argument("--sha", default=os.environ.get("GITHUB_SHA"))
     parser.add_argument("--dry-run", action="store_true", help="print the release instead of publishing it")
@@ -151,7 +151,7 @@ def main():
 
     tag = f"v{version}"
     body = "\n".join([
-        f"## Inbetween {tag}",
+        f"## Redshift {tag}",
         "",
         build_changelog(commits),
         "---",
@@ -159,7 +159,7 @@ def main():
         f"Built on GitHub Actions (macOS runner) from commit `{args.sha[:7]}`.",
         f"Requires macOS 15.4+ on Apple Silicon. The build is not signed with an Apple "
         "developer certificate, so Gatekeeper will ask you to confirm the first launch "
-        "(right-click → Open, or `xattr -dr com.apple.quarantine Inbetween.app`).",
+        "(right-click → Open, or `xattr -dr com.apple.quarantine Redshift.app`).",
     ])
 
     if not os.path.exists(args.dmg):
@@ -167,7 +167,7 @@ def main():
 
     size = os.path.getsize(args.dmg)
     checksum = sha256_of(args.dmg)
-    body += f"\n\n`Inbetween.dmg` — {size / 1024 / 1024:.1f} MB · sha256 `{checksum}`"
+    body += f"\n\n`Redshift.dmg` — {size / 1024 / 1024:.1f} MB · sha256 `{checksum}`"
 
     if args.dry_run:
         print(f"Next release: {tag} ({len(commits)} commits since the previous release)\n")
@@ -176,12 +176,12 @@ def main():
 
     existing = next((r for r in releases if r["tag_name"] == tag), None)
     if existing:
-        gh_api(f"repos/{args.repo}/releases/{existing['id']}", method="PUT", body=body, name=f"Inbetween {tag}")
+        gh_api(f"repos/{args.repo}/releases/{existing['id']}", method="PUT", body=body, name=f"Redshift {tag}")
         gh_cli("release", "upload", tag, args.dmg, "--clobber")
         print(f"Updated release {tag} with a new .dmg.")
     else:
         gh_cli("release", "create", tag, args.dmg,
-               "--title", f"Inbetween {tag}", "--notes", body, "--target", args.sha)
+               "--title", f"Redshift {tag}", "--notes", body, "--target", args.sha)
         print(f"Created release {tag}.")
 
 
