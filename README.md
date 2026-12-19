@@ -209,9 +209,9 @@ arguments.
    which emits `multiplier − 1` interpolated frames between each pair of
    source frames. Time-lapse keeps every Nth source frame instead and skips
    interpolation; slow motion stretches the output timestamps.
-   When Super Resolution and interpolation both run and their pixel formats
-differ, each upscaled frame is converted with a `VTPixelTransferSession`
-first.
+   When Super Resolution and interpolation both run, each upscaled frame is
+copied with a `VTPixelTransferSession` into a buffer pool that matches the
+frame-rate converter's source requirements first.
 3. **Blur (optional)** — when motion blur is on, the output frames pass through
    `VTMotionBlurConfiguration` with one frame of look-ahead and look-behind.
 4. **Write** — the output frames plus the original audio track are muxed out

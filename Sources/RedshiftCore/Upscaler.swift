@@ -253,12 +253,17 @@ public final class SuperResolutionStage {
                     ?? inputPixelFormat
             }
             destAttrs = dst
-            if let v = dst[kCVPixelBufferPixelFormatTypeKey as String],
-               let f = PixelFormatAttribute.single(v) {
+            if let f = PixelFormatAttribute.formats(from: config.destinationPixelBufferAttributes).first {
                 outputPixelFormat = f
             }
+            // The scaler writes into this pool; frames must be IOSurface-backed
+            // so later stages and the encoder can read them.
+            var poolAttrs = dst
+            if poolAttrs[kCVPixelBufferIOSurfacePropertiesKey as String] == nil {
+                poolAttrs[kCVPixelBufferIOSurfacePropertiesKey as String] = [String: Any]()
+            }
             var poolOut: CVPixelBufferPool?
-            guard CVPixelBufferPoolCreate(nil, nil, dst as CFDictionary, &poolOut) == kCVReturnSuccess,
+            guard CVPixelBufferPoolCreate(nil, nil, poolAttrs as CFDictionary, &poolOut) == kCVReturnSuccess,
                   let pool = poolOut else {
                 throw InterpolationError.badConfiguration("Could not create an upscale pixel buffer pool.")
             }

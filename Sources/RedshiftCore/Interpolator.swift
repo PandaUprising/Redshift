@@ -257,25 +257,32 @@ public final class Interpolator {
             if !doUpscale {
                 pixelFormat = sourceFormats.first ?? pixelFormat
             }
+            var poolAttrs: [String: Any] = [:]
+            for (key, value) in config.destinationPixelBufferAttributes { poolAttrs[key] = value }
+            if poolAttrs[kCVPixelBufferIOSurfacePropertiesKey as String] == nil {
+                poolAttrs[kCVPixelBufferIOSurfacePropertiesKey as String] = [String: Any]()
+            }
+            let destFormats = PixelFormatAttribute.formats(from: config.destinationPixelBufferAttributes)
             var poolOut: CVPixelBufferPool?
-            let poolStatus = CVPixelBufferPoolCreate(nil, nil, config.destinationPixelBufferAttributes as CFDictionary, &poolOut)
+            let poolStatus = CVPixelBufferPoolCreate(nil, nil, poolAttrs as CFDictionary, &poolOut)
             guard poolStatus == kCVReturnSuccess, let pool = poolOut else {
                 throw InterpolationError.badConfiguration("Could not create a destination pixel buffer pool.")
             }
             frcPool = pool
-            // Super Resolution can output a different pixel format than the one
-            // frame-rate conversion expects for its source frames. Convert the
-            // upscaled frames with a pixel transfer session when they differ;
-            // handing the converter a foreign format gives garbled green/black
-            // frames.
+            // Super Resolution and frame-rate conversion have separate buffer
+            // requirements, even when both name the same pixel format. Upscaled
+            // frames are always copied into a pool that matches the frame-rate
+            // converter's source attributes; handing it buffers from another
+            // pool gives garbled green/black frames.
             if doUpscale, let fmt = frcSourceFormat {
                 frcConverter = try PixelBufferConverter(attributes: attrs,
                                                         width: outputWidth, height: outputHeight,
                                                         pixelFormat: fmt)
             }
             let expected = sourceFormats.map { PixelFormatAttribute.name($0) }.joined(separator: ",")
+            let produced = destFormats.map { PixelFormatAttribute.name($0) }.joined(separator: ",")
             let target = frcSourceFormat.map { PixelFormatAttribute.name($0) } ?? "none"
-            debugLines.append("interpolation: FRC source formats [\(expected)], conversion target \(target)")
+            debugLines.append("interpolation: FRC source formats [\(expected)], destination formats [\(produced)], conversion target \(target)")
         }
         debugLines.insert("reader: \(PixelFormatAttribute.name(pixelFormat))", at: 0)
         defer { frcProcessor?.endSession() }
@@ -454,10 +461,10 @@ public final class Interpolator {
                 if let upscaleFrame {
                     frameBuffer = try await upscaleFrame(frameBuffer, gridTime(seconds))
                 }
-                // The interpolator only accepts its own source pixel format.
-                if doFRC, let fmt = frcSourceFormat,
-                   CVPixelBufferGetPixelFormatType(frameBuffer) != fmt,
-                   let converter = frcConverter {
+                // Frame-rate conversion needs source frames in its own buffer
+                // layout (pixel format, padding and IOSurface backing). Copy
+                // every upscaled frame into that layout before handing it on.
+                if doFRC, doUpscale, let converter = frcConverter {
                     frameBuffer = try converter.convert(frameBuffer)
                     convertedForFRC += 1
                 }
@@ -530,8 +537,9 @@ public final class Interpolator {
             // frames mean a stage produced bad buffers.
             let bad = (try? await OutputCheck.badFrames(url: output, limit: 16)) ?? []
             if !bad.isEmpty {
-                let list = bad.map { "\($0.index)" }.joined(separator: ", ")
-                report.warnings.append("Output check: frame(s) \(list) look blank or garbled.")
+                let shown = bad.prefix(10).map { "\($0.index)" }.joined(separator: ", ")
+                let more = bad.count > 10 ? ", …" : ""
+                report.warnings.append("Output check: \(bad.count) of the first 16 output frames look blank or garbled (frames \(shown)\(more)).")
             }
         } catch {
             // Cancelled or failed: stop the writer and remove the partial file.
