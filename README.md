@@ -209,9 +209,12 @@ arguments.
    which emits `multiplier − 1` interpolated frames between each pair of
    source frames. Time-lapse keeps every Nth source frame instead and skips
    interpolation; slow motion stretches the output timestamps.
-   When Super Resolution and interpolation both run, each upscaled frame is
-copied with a `VTPixelTransferSession` into a buffer pool that matches the
-frame-rate converter's source requirements first.
+      Super Resolution and frame-rate conversion each need frames in their own
+   buffer layout (stride, padding, IOSurface backing). Every reader frame is
+   copied with a `VTPixelTransferSession` into the upscaler's source pool
+   before the model reads it, and each upscaled frame is copied into the
+   frame-rate converter's source pool first. A frame in the wrong layout can
+   make a model return empty or invalid (`NaN`) pixels.
 3. **Blur (optional)** — when motion blur is on, the output frames pass through
    `VTMotionBlurConfiguration` with one frame of look-ahead and look-behind.
 4. **Write** — the output frames plus the original audio track are muxed out

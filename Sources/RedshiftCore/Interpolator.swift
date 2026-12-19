@@ -211,6 +211,7 @@ public final class Interpolator {
 
         // MARK: Super Resolution (optional, macOS 26+)
         var upscaleFrame: ((CVPixelBuffer, CMTime) async throws -> CVPixelBuffer)?
+        var upscaleSample: (() -> String?)?
         var srStage: AnyObject?
         #if compiler(>=6.2)
         if doUpscale {
@@ -219,10 +220,11 @@ public final class Interpolator {
                                                  scaleFactor: options.upscaleFactor)
             srStage = stage
             pixelFormat = stage.inputPixelFormat
-            debugLines.append("super resolution: input \(PixelFormatAttribute.name(stage.inputPixelFormat)), output \(PixelFormatAttribute.name(stage.outputPixelFormat))")
+            debugLines.append("super resolution: input \(PixelFormatAttribute.name(stage.inputPixelFormat)), output \(PixelFormatAttribute.name(stage.outputPixelFormat)); \(stage.planDescription)")
             upscaleFrame = { buffer, time in
                 try await stage.process(buffer: buffer, time: time)
             }
+            upscaleSample = { stage.firstRawSample }
         }
         #else
         if doUpscale { throw InterpolationError.unsupportedUpscale }
@@ -320,8 +322,11 @@ public final class Interpolator {
         do {
             // MARK: Reader
             let reader = try AVAssetReader(asset: asset)
-            let vOut = AVAssetReaderTrackOutput(track: vTrack,
-                                               outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: pixelFormat])
+            let vOut = AVAssetReaderTrackOutput(track: vTrack, outputSettings: [
+                kCVPixelBufferPixelFormatTypeKey as String: pixelFormat,
+                kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
+                kCVPixelBufferMetalCompatibilityKey as String: true
+            ])
             reader.add(vOut)
 
             var aOut: AVAssetReaderTrackOutput?
@@ -462,7 +467,10 @@ public final class Interpolator {
                 if sourceFrames == 1 { samples.append("first reader frame pixel: \(PixelSample.rghaCenter(current))") }
                 if let upscaleFrame {
                     frameBuffer = try await upscaleFrame(frameBuffer, gridTime(seconds))
-                    if sourceFrames == 1 { samples.append("first upscaled frame pixel: \(PixelSample.rghaCenter(frameBuffer))") }
+                    if sourceFrames == 1 {
+                        samples.append("first raw upscaled frame pixel: \(upscaleSample?() ?? "none")")
+                        samples.append("first upscaled frame pixel: \(PixelSample.rghaCenter(frameBuffer))")
+                    }
                 }
                 // Frame-rate conversion needs source frames in its own buffer
                 // layout (pixel format, padding and IOSurface backing). Copy

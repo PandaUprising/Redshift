@@ -140,17 +140,24 @@ public final class SuperResolutionStage {
         let processor: VTFrameProcessor
         let pool: CVPixelBufferPool
         let factor: Int
+        let inputConverter: PixelBufferConverter
         var prevSrc: VTFrameProcessorFrame?
         var prevOut: VTFrameProcessorFrame?
 
-        init(processor: VTFrameProcessor, pool: CVPixelBufferPool, factor: Int) {
+        init(processor: VTFrameProcessor, pool: CVPixelBufferPool, factor: Int,
+             inputConverter: PixelBufferConverter) {
             self.processor = processor
             self.pool = pool
             self.factor = factor
+            self.inputConverter = inputConverter
         }
 
         func run(_ buffer: CVPixelBuffer, time: CMTime) async throws -> CVPixelBuffer {
-            guard let src = VTFrameProcessorFrame(buffer: buffer, presentationTimeStamp: time) else {
+            // The scaler expects its input in the buffer layout it advertises.
+            // A reader frame can have another stride, padding or backing, and
+            // then the model reads garbage and returns NaN pixels.
+            let source = try inputConverter.convert(buffer)
+            guard let src = VTFrameProcessorFrame(buffer: source, presentationTimeStamp: time) else {
                 throw InterpolationError.badConfiguration("Could not describe a source frame for upscaling.")
             }
             var pb: CVPixelBuffer?
@@ -184,6 +191,10 @@ public final class SuperResolutionStage {
     public private(set) var inputPixelFormat: OSType = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
     /// Pixel format of the frames this stage returns.
     public private(set) var outputPixelFormat: OSType = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+    /// Centre pixel of the first raw scaler output, before rotation or resize.
+    public private(set) var firstRawSample: String?
+    /// Short text form of the steps this stage runs, for pipeline details.
+    public let planDescription: String
     private let ops: [Op]
     private let context = CIContext(options: nil)
 
@@ -228,6 +239,7 @@ public final class SuperResolutionStage {
         var destAttrs: [String: Any]? = nil
         var currentW = workW
         var currentH = workH
+        var previousFormat: OSType? = nil
         var ops: [Op] = []
 
         for (i, factor) in passFactors.enumerated() {
@@ -269,7 +281,17 @@ public final class SuperResolutionStage {
             }
             let processor = VTFrameProcessor()
             try processor.startSession(configuration: config)
-            ops.append(.sr(Step(processor: processor, pool: pool, factor: factor)))
+            // Copy each input frame into this pass's own source layout first.
+            let srcFormat = PixelFormatAttribute.formats(from: config.sourcePixelBufferAttributes).first
+                ?? previousFormat
+            guard let srcFormat else {
+                throw InterpolationError.badConfiguration("Could not read the upscale input pixel format.")
+            }
+            let inputConverter = try PixelBufferConverter(attributes: config.sourcePixelBufferAttributes,
+                                                         width: currentW, height: currentH,
+                                                         pixelFormat: srcFormat)
+            ops.append(.sr(Step(processor: processor, pool: pool, factor: factor, inputConverter: inputConverter)))
+            previousFormat = PixelFormatAttribute.formats(from: config.destinationPixelBufferAttributes).first ?? srcFormat
             currentW *= factor
             currentH *= factor
         }
@@ -301,6 +323,10 @@ public final class SuperResolutionStage {
         }
 
         self.ops = ops
+        var plan = "passes [\(passFactors.map { "\($0)×" }.joined(separator: ", "))]"
+        if let target = resizeTarget { plan += ", resize to \(target.0)×\(target.1)" }
+        if rotate { plan += ", rotate" }
+        self.planDescription = plan
     }
 
     public func process(buffer: CVPixelBuffer, time: CMTime) async throws -> CVPixelBuffer {
@@ -309,6 +335,7 @@ public final class SuperResolutionStage {
             switch op {
             case .sr(let step):
                 buf = try await step.run(buf, time: time)
+                if firstRawSample == nil { firstRawSample = PixelSample.rghaCenter(buf) }
             case .lanczos(let pool, let w, let h):
                 buf = try resize(buf, pool: pool, width: w, height: h)
             case .rotate(let pool, let degrees):
