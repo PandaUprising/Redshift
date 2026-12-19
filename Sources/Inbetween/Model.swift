@@ -15,7 +15,7 @@ enum Tab: String, CaseIterable {
 
 enum CompareMode: String, CaseIterable {
     case wipe = "Wipe"
-    case split = "Side by side"
+    case sideBySide = "Side by side"
 }
 
 @MainActor
@@ -48,6 +48,10 @@ final class Model: ObservableObject {
 
     private var runTask: Task<Void, Never>?
 
+    // Security-scoped URLs keep access after the picker or drop closes.
+    private var scopedInput: URL?
+    private var scopedOutput: URL?
+
     // MARK: - Naming
 
     /// Where the finished file will be written: the chosen folder if there is
@@ -60,7 +64,7 @@ final class Model: ObservableObject {
 
     var defaultName: String {
         let stem = input?.deletingPathExtension().lastPathComponent ?? "clip"
-        let ext = codec == .h264 ? "mp4" : "mov"
+        let ext = codec.fileExtension
         return (outputName?.isEmpty == false ? outputName! : "\(stem)x\(multiplier)").appending(".\(ext)")
     }
 
@@ -79,10 +83,22 @@ final class Model: ObservableObject {
         return humanSize(a.estimatedFrames * multiplier * 220_000)
     }
 
+    // MARK: - Access
+
+    private func beginAccess(_ url: URL) -> URL? {
+        url.startAccessingSecurityScopedResource() ? url : nil
+    }
+
+    private func endAccess(_ url: URL?) {
+        url?.stopAccessingSecurityScopedResource()
+    }
+
     // MARK: - Loading
 
     func load(_ url: URL) {
         originalPlayer?.pause()
+        endAccess(scopedInput)
+        scopedInput = beginAccess(url)
         input = url
         resultPlayer = nil
         resultURL = nil
@@ -92,14 +108,21 @@ final class Model: ObservableObject {
         originalPlayer = AVPlayer(url: url)
         Task {
             do {
-                analysis = try await SourceProbe.analyse(url)
-                issues = SourceProbe.validate(analysis!, multiplier: multiplier, codec: codec)
+                let a = try await SourceProbe.analyse(url)
+                analysis = a
+                issues = SourceProbe.validate(a, multiplier: multiplier, codec: codec)
             } catch let e {
                 analysis = nil
                 issues = []
                 error = "Could not read that file: \(errorText(e))"
             }
         }
+    }
+
+    func setOutputDirectory(_ url: URL) {
+        endAccess(scopedOutput)
+        scopedOutput = beginAccess(url)
+        outputDirectory = url
     }
 
     func setMultiplier(_ value: Int) {
@@ -136,11 +159,13 @@ final class Model: ObservableObject {
                                           quality: quality,
                                           overwrite: overwrite)
         let engine = Interpolator()
+        let known = analysis
 
         runTask = Task {
             defer { running = false; runTask = nil }
             do {
-                let r = try await engine.run(input: input, output: out, options: options) { p in
+                let r = try await engine.run(input: input, output: out, options: options,
+                                             analysis: known) { p in
                     progress = p
                 }
                 report = r
@@ -159,6 +184,8 @@ final class Model: ObservableObject {
 
     func copyResult(to directory: URL) {
         guard let src = resultURL else { return }
+        let scoped = directory.startAccessingSecurityScopedResource()
+        defer { if scoped { directory.stopAccessingSecurityScopedResource() } }
         let dest = directory.appendingPathComponent(src.lastPathComponent)
         do {
             if FileManager.default.fileExists(atPath: dest.path) {

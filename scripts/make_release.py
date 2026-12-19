@@ -50,13 +50,28 @@ def gh_cli(*args):
     return result.stdout
 
 
-def version_from_build_sh(path="build.sh"):
+def version_from_repo():
+    """Read VERSION; fall back to VERSION="..." in build.sh for older trees."""
     try:
-        text = open(path, encoding="utf-8").read()
+        text = open("VERSION", encoding="utf-8").read().strip()
+        if text:
+            return text
+    except OSError:
+        pass
+    try:
+        text = open("build.sh", encoding="utf-8").read()
     except OSError:
         return None
     match = re.search(r'VERSION="([^"]+)"', text)
     return match.group(1) if match else None
+
+
+def sha256_of(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def normalise(tag):
@@ -96,7 +111,7 @@ def build_changelog(commits):
     if pulls:
         lines.append("### Merged pull requests")
         for number, subject, sha in sorted(pulls, key=lambda x: -x[0]):
-            lines.append(f"- [# {number}](https://github.com/{os.environ.get('GITHUB_REPOSITORY', '')}/pull/{number}) {subject} (`{sha}`)")
+            lines.append(f"- [#{number}](https://github.com/{os.environ.get('GITHUB_REPOSITORY', '')}/pull/{number}) {subject} (`{sha}`)")
         lines.append("")
     if direct:
         lines.append("### Changes")
@@ -131,7 +146,7 @@ def main():
             return
         version = bump_patch(normalise(previous["tag_name"]))
     else:
-        version = normalise(version_from_build_sh()) or "1.0"
+        version = normalise(version_from_repo()) or "1.0"
         commits = all_commits(args.repo, args.sha)
 
     tag = f"v{version}"
@@ -151,7 +166,7 @@ def main():
         sys.exit(f"error: {args.dmg} not found — run build.sh and package the .dmg first")
 
     size = os.path.getsize(args.dmg)
-    checksum = hashlib.sha256(open(args.dmg, "rb").read()).hexdigest()
+    checksum = sha256_of(args.dmg)
     body += f"\n\n`Inbetween.dmg` — {size / 1024 / 1024:.1f} MB · sha256 `{checksum}`"
 
     if args.dry_run:

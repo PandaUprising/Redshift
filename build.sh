@@ -3,7 +3,9 @@
 # Run from this folder: ./build.sh
 set -e
 
-VERSION="1.0"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$SCRIPT_DIR"
+VERSION="$(tr -d '[:space:]' < VERSION)"
 APP="Inbetween.app"
 
 swift build -c release
@@ -13,7 +15,7 @@ swift build -c release
 # Rendered with ffmpeg if it is available; otherwise the bundle ships without
 # a custom icon.
 FFMPEG=""
-for candidate in $(command -v ffmpeg) /Users/zachery/.hermes/tools/ffmpeg-9.0.1-darwin-arm64/ffmpeg; do
+for candidate in $(command -v ffmpeg) /opt/homebrew/bin/ffmpeg /usr/local/bin/ffmpeg; do
     if [ -x "$candidate" ]; then FFMPEG="$candidate"; break; fi
 done
 

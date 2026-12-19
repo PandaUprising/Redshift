@@ -1,53 +1,68 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import InbetweenCore
 
 struct SetupTab: View {
     @ObservedObject var model: Model
     @Binding var importing: Bool
+    @State private var folderPicker = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            DropZone(model: model, importing: $importing)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                DropZone(model: model, importing: $importing)
 
-            if let a = model.analysis {
-                section("Source", sourceCard(a))
+                if let a = model.analysis {
+                    section("Source", sourceCard(a))
+                }
+
+                section("Interpolation", settings)
+
+                if !model.issues.isEmpty { issues }
+
+                HStack(spacing: 12) {
+                    if model.running {
+                        ProgressView(value: model.progress)
+                            .frame(maxWidth: 220)
+                        Text("\(Int(model.progress * 100))%")
+                            .font(.caption)
+                            .foregroundStyle(Color.muted)
+                            .monospacedDigit()
+                    }
+                    Spacer(minLength: 8)
+                    Button {
+                        model.run()
+                    } label: {
+                        Label(model.running ? "Working…" : "Interpolate",
+                              systemImage: model.running ? "hourglass" : "arrow.right.circle")
+                    }
+                    .disabled(model.input == nil || model.running)
+                    .buttonStyle(.borderedProminent)
+
+                    if model.running {
+                        Button("Cancel") { model.cancel() }
+                    }
+                }
+
+                if let error = model.error {
+                    Text(error).foregroundStyle(Color.danger).font(.callout)
+                }
             }
-
-            section("Interpolation", settings)
-
-            if !model.issues.isEmpty { issues }
-
-            HStack {
-                if model.running {
-                    ProgressView(value: model.progress)
-                        .frame(width: 200)
-                    Text("\(Int(model.progress * 100))%").font(.caption).foregroundStyle(Color.muted)
-                }
-                Spacer()
-                Button {
-                    model.run()
-                } label: {
-                    Label(model.running ? "Working…" : "Interpolate",
-                          systemImage: model.running ? "hourglass" : "arrow.right.circle")
-                }
-                .disabled(model.input == nil || model.running)
-                .buttonStyle(.borderedProminent)
-
-                if model.running {
-                    Button("Cancel") { model.cancel() }
-                }
-            }
-
-            if let error = model.error {
-                Text(error).foregroundStyle(Color.danger).font(.callout)
+            .padding(20)
+            .frame(maxWidth: 820, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .fileImporter(isPresented: $folderPicker,
+                      allowedContentTypes: [.folder]) { result in
+            if case .success(let url) = result {
+                model.setOutputDirectory(url)
             }
         }
-        .padding(20)
     }
 
     private func sourceCard(_ a: SourceAnalysis) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(a.name).font(.title3)
+            Text(a.name).font(.title3).lineLimit(1).truncationMode(.middle)
             Text(a.summary).font(.caption).foregroundStyle(Color.muted)
             Text("\(a.estimatedFrames) frames · \(a.hasAudio ? "with audio" : "no audio")")
                 .font(.caption).foregroundStyle(Color.faint)
@@ -70,6 +85,7 @@ struct SetupTab: View {
 
                 Text("2–8 · presets 2× 4× 8×")
                     .font(.caption).foregroundStyle(Color.faint)
+                    .lineLimit(1)
             }
 
             Picker("Priority", selection: $model.prioritizeQuality) {
@@ -87,7 +103,8 @@ struct SetupTab: View {
                 HStack {
                     FieldLabel("Quality")
                     Slider(value: $model.quality, in: InterpolationOptions.qualityRange)
-                    Text("\(Int(model.quality * 100))%").font(.caption).foregroundStyle(Color.muted)
+                    Text("\(Int(model.quality * 100))%")
+                        .font(.caption).foregroundStyle(Color.muted).monospacedDigit()
                 }
             }
 
@@ -96,7 +113,9 @@ struct SetupTab: View {
                 Text(model.destinationFolder.path)
                     .font(.caption)
                     .foregroundStyle(Color.muted)
-                Spacer()
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 8)
                 Button(model.outputDirectory == nil ? "Choose folder…" : "Change…") {
                     folderPicker = true
                 }
@@ -108,15 +127,13 @@ struct SetupTab: View {
 
             HStack {
                 Toggle("Overwrite existing file", isOn: $model.overwrite)
-                Spacer()
+                Spacer(minLength: 8)
                 Text("Estimated \(model.estimatedSize)").font(.caption).foregroundStyle(Color.faint)
             }
         }
         .onChange(of: model.multiplier) { _, _ in model.refreshValidation() }
         .onChange(of: model.codec) { _, _ in model.refreshValidation() }
     }
-
-    @State private var folderPicker = false
 
     private var issues: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -128,9 +145,9 @@ struct SetupTab: View {
                 }
             }
         }
-        .padding(12)
-        .background(Color.card)
-        .border(Color.hairline)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(cornerRadius: 14)
     }
 }
 
@@ -152,7 +169,6 @@ struct DropZone: View {
         }
         .frame(maxWidth: .infinity, minHeight: 120)
         .padding(20)
-        .border(Color.hairline, width: 1)
-        .background(Color.card)
+        .glassCard()
     }
 }

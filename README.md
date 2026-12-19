@@ -121,7 +121,7 @@ swift build -c release
 | Option | Meaning |
 |---|---|
 | `--input <file>` | Repeatable. Bare paths also work: `inbetween-cli clip.mp4` |
-| `--output <file>` | Defaults to `<input>.<N>x.mov` |
+| `--output <file>` | Defaults to `<input>.<N>x.mov`, or `.mp4` for H.264 |
 | `--multiplier <N>` | Speed-up factor, 2–8. Presets are 2×, 4× and 8×. Default `2` |
 | `--codec <hevc\|h264\|prores422>` | Default `hevc` |
 | `--quality <0.4–1.0>` | HEVC/H.264 only. Default `0.85` |
@@ -129,7 +129,7 @@ swift build -c release
 | `--overwrite` | Required to replace an existing output; otherwise the CLI refuses rather than silently clobbering it |
 | `--list` | Print the analysis and exit — no work done |
 
-Exit code is `0` when every file succeeded, `1` otherwise.
+Exit code is `0` when every file succeeded, `1` when a job failed, and `2` for bad arguments. `--version` prints the version.
 
 ---
 
@@ -197,9 +197,9 @@ runs the same workflow and publishes automatically.
 > Preview a release without publishing it:
 > `python3 scripts/make_release.py --dmg Inbetween.dmg --dry-run`
 
-Version numbers come from `VERSION` in `build.sh` for the first release
+Version numbers come from the `VERSION` file for the first release
 (`v1.0`); each later release with new commits bumps the patch number
-automatically. Set `VERSION="1.1"` in `build.sh` when you want a minor bump.
+automatically. Edit `VERSION` (for example to `1.1`) when you want a minor bump.
 
 ---
 

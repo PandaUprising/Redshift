@@ -19,7 +19,7 @@ struct InbetweenApp: App {
     var body: some Scene {
         WindowGroup("Inbetween") {
             RootView(model: model)
-                .frame(minWidth: 920, minHeight: 620)
+                .frame(minWidth: 760, minHeight: 520)
         }
         .windowResizability(.contentMinSize)
     }
@@ -32,14 +32,14 @@ struct RootView: View {
     var body: some View {
         VStack(spacing: 0) {
             topBar
-            Divider()
+            Divider().opacity(0.4)
             content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Backdrop())
         .fileImporter(isPresented: $importing,
                       allowedContentTypes: [.movie, .mpeg4Movie, .quickTimeMovie]) { result in
             if case .success(let url) = result {
-                _ = url.startAccessingSecurityScopedResource()
                 Task { @MainActor in model.load(url) }
             }
         }
@@ -47,7 +47,6 @@ struct RootView: View {
             guard let item = providers.first else { return false }
             _ = item.loadTransferable(type: URL.self) { result in
                 if case .success(let url) = result {
-                    _ = url.startAccessingSecurityScopedResource()
                     Task { @MainActor in model.load(url) }
                 }
             }
@@ -57,18 +56,23 @@ struct RootView: View {
 
     private var topBar: some View {
         HStack(spacing: 12) {
-            Text("Inbetween").font(.title2)
+            Text("Inbetween").font(.title2).fontWeight(.semibold)
             Picker("View", selection: $model.tab) {
                 ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
-            Spacer()
+            .frame(maxWidth: 320)
+            Spacer(minLength: 8)
             if let a = model.analysis {
-                Text(a.name).font(.caption).foregroundStyle(Color.muted)
+                Text(a.name)
+                    .font(.caption)
+                    .foregroundStyle(Color.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
     }
 
     @ViewBuilder

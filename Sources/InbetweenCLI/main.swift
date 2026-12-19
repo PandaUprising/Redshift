@@ -8,7 +8,11 @@ import InbetweenCore
     inbetween-cli --input clip.mp4 --multiplier 3 --codec hevc --quality 0.9
     inbetween-cli --input clip.mp4 --output out.mov --fast --overwrite
     inbetween-cli --list  clip.mp4            # analysis only, no work
+
+  Exit codes: 0 all files succeeded, 1 a job failed, 2 bad arguments.
 */
+
+let cliVersion = "1.0"
 
 struct Args {
     var inputs: [String] = []
@@ -23,21 +27,22 @@ struct Args {
 
 func die(_ message: String) -> Never {
     FileHandle.standardError.write("error: \(message)\n".data(using: .utf8)!)
-    exit(1)
+    exit(2)
 }
 
 func usage() -> Never {
     print("""
-    inbetween-cli [options]
+    inbetween-cli \(cliVersion) [options]
 
       --input <file>        repeatable; processes each file in turn
-      --output <file>       default: <input>.<N>x.mov
+      --output <file>       default: <input>.<N>x.mov (.mp4 for h264)
       --multiplier <N>      2, 4 or 8 (anything from 2 to 8 works); default 2
       --codec <hevc|h264|prores422>  default hevc
       --quality <0.4-1.0>  default 0.85 (HEVC/H.264 only)
       --fast                prioritise speed over quality
       --overwrite           allow clobbering an existing output
       --list                print analysis and exit
+      --version             print the version and exit
     """)
     exit(0)
 }
@@ -66,10 +71,17 @@ while i < raw.count {
         else if v == "hevc" { args.codec = .hevc }
         else if v == "h264" { args.codec = .h264 }
         else { die("unknown codec '\(v)'") }
-    case "--quality", "-q": args.quality = Double(next()) ?? 0.85
+    case "--quality", "-q":
+        guard let q = Double(next()), InterpolationOptions.qualityRange.contains(q) else {
+            die("--quality must be a number from \(InterpolationOptions.qualityRange.lowerBound) to \(InterpolationOptions.qualityRange.upperBound)")
+        }
+        args.quality = q
     case "--fast": args.prioritizeQuality = false
     case "--overwrite": args.overwrite = true
     case "--list": args.listOnly = true
+    case "--version", "-v":
+        print(cliVersion)
+        exit(0)
     case "--help", "-h": usage()
     default:
         // Bare paths are accepted as inputs, so `inbetween-cli clip.mp4` works.
@@ -78,6 +90,8 @@ while i < raw.count {
     }
     i += 1
 }
+
+if args.inputs.isEmpty { usage() }
 
 var failures = 0
 
@@ -89,7 +103,14 @@ for path in args.inputs {
         continue
     }
 
-    let analysis = try await SourceProbe.analyse(inputURL)
+    let analysis: SourceAnalysis
+    do {
+        analysis = try await SourceProbe.analyse(inputURL)
+    } catch let e as InterpolationError {
+        print("error: \(inputURL.lastPathComponent): \(e.message)")
+        failures += 1
+        continue
+    }
     let issues = SourceProbe.validate(analysis, multiplier: args.multiplier, codec: args.codec)
 
     print("\(analysis.name)  \(analysis.summary)  \(analysis.estimatedFrames) frames\(analysis.hasAudio ? "" : "  (no audio)")")
@@ -106,8 +127,9 @@ for path in args.inputs {
         continue
     }
 
+    // Same naming rule as the GUI: h264 defaults to .mp4, other codecs to .mov.
     let outputURL = args.output.map { URL(fileURLWithPath: $0) }
-        ?? inputURL.deletingPathExtension().appendingPathExtension("\(args.multiplier)x.mov")
+        ?? inputURL.deletingPathExtension().appendingPathExtension("\(args.multiplier)x.\(args.codec.fileExtension)")
 
     if args.overwrite { try? FileManager.default.removeItem(at: outputURL) }
 
@@ -119,7 +141,8 @@ for path in args.inputs {
 
     var lastShown = -1
     do {
-        let report = try await Interpolator().run(input: inputURL, output: outputURL, options: options) { p in
+        let report = try await Interpolator().run(input: inputURL, output: outputURL,
+                                                  options: options, analysis: analysis) { p in
             let pct = Int(p * 100)
             if pct != lastShown {
                 lastShown = pct
@@ -131,6 +154,9 @@ for path in args.inputs {
         for w in report.warnings { print("note: \(w)") }
     } catch let e as InterpolationError {
         print("\nerror: \(e.message)")
+        failures += 1
+    } catch {
+        print("\nerror: \(error.localizedDescription)")
         failures += 1
     }
 }
