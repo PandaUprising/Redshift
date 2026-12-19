@@ -12,7 +12,7 @@
 ![macOS 15.4+](https://img.shields.io/badge/macOS-15.4%2B-000000?logo=apple)
 ![Apple Silicon](https://img.shields.io/badge/arch-arm64-3b6f9f)
 ![Swift 6](https://img.shields.io/badge/Swift-6-f05732?logo=swift&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-18-4b8b74)
+![Tests](https://img.shields.io/badge/tests-23-4b8b74)
 [![Licence](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 
 </div>
@@ -179,14 +179,16 @@ prints each step.
 swift test
 ```
 
-Eighteen tests, in two layers:
+Twenty-three tests, in two layers:
 
 1. **Pure logic** — validation rules, codec settings, the frame-count maths.
    Runs anywhere, instantly.
 2. **End-to-end** — drives the real VideoToolbox pipeline against tiny clips in
    `Tests/Fixtures/`, checking exact frame counts at every factor, strictly
    increasing timestamps, audio surviving the round trip, the overwrite guard,
-   and cancellation.
+   and cancellation. The Super Resolution end-to-end test runs only when the
+   Mac supports upscaling and the model is already downloaded; it never
+   downloads anything.
 
 The fixture clips are generated instead of committed: CI runs the generator
 before `swift test`, and you can regenerate them yourself with
