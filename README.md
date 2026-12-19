@@ -92,16 +92,16 @@ each step.
 
 ## The GUI
 
-Drop a clip, pick a speed-up factor, choose a codec and quality, and press
-**Interpolate**. Three tabs:
+Drop a clip on the window, pick a speed-up factor, choose a codec and quality,
+and press **Interpolate**. The window has two parts:
 
-- **Setup** — the source card (resolution, frame rate, duration, codec), any
-  warnings the engine picked up, the interpolation settings, and the run button.
-- **Preview** — original and result in one viewport with a draggable wipe, or
-  side by side in split mode. Before a result exists, the whole frame shows the
-  original so you can watch the clip in full.
-- **Output** — the finished file, the frame counts and timings from the run, and
-  a folder picker to save the result somewhere other than next to the source.
+- **Sidebar** — the source card (thumbnail, resolution, frame rate, duration,
+  codec), the interpolation settings with live output fps and warnings, the
+  save location, and the run button.
+- **Canvas** — the original clip, then the result in one viewport with a
+  draggable wipe or split mode. A floating bar holds play/pause, frame steps,
+  the slider, and loop. A result card shows frame counts, timings, size, and
+  buttons to save a copy or show the file in Finder.
 
 ---
 

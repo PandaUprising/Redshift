@@ -1,21 +1,18 @@
 import AVFoundation
 import AppKit
+import UniformTypeIdentifiers
 import InbetweenCore
 import SwiftUI
 
 /*
-  The application state. Everything the tabs read lives here, so the Setup,
-  Preview and Output tabs stay thin views over one source of truth.
+  The application state. The sidebar and the canvas read from this one source
+  of truth, so the views stay thin.
 */
-enum Tab: String, CaseIterable {
-    case setup = "Setup"
-    case preview = "Preview"
-    case output = "Output"
-}
-
 enum CompareMode: String, CaseIterable {
     case wipe = "Wipe"
     case sideBySide = "Side by side"
+
+    var icon: String { self == .wipe ? "rectangle.split.2x1" : "rectangle.split.2x2" }
 }
 
 @MainActor
@@ -24,6 +21,7 @@ final class Model: ObservableObject {
     @Published var input: URL?
     @Published var analysis: SourceAnalysis?
     @Published var issues: [ValidationIssue] = []
+    @Published var thumbnail: NSImage?
 
     // MARK: Settings
     @Published var multiplier = 2
@@ -34,12 +32,11 @@ final class Model: ObservableObject {
     @Published var outputDirectory: URL?
     @Published var outputName: String?
 
-    // MARK: Players (created once per source/result, reused by every tab)
+    // MARK: Players (created once per source/result, reused by the canvas)
     @Published var originalPlayer: AVPlayer?
     @Published var resultPlayer: AVPlayer?
 
     // MARK: Run state
-    @Published var tab: Tab = .setup
     @Published var running = false
     @Published var progress = 0.0
     @Published var report: InterpolationReport?
@@ -78,9 +75,12 @@ final class Model: ObservableObject {
         return Double(r.outputFrames) / r.durationSeconds
     }
 
-    var estimatedSize: String {
-        guard let a = analysis else { return "—" }
-        return humanSize(a.estimatedFrames * multiplier * 220_000)
+    var canRun: Bool {
+        input != nil && !running && !issues.contains { $0.severity == .blocker }
+    }
+
+    var fpsOut: Int {
+        Int(((analysis?.fps ?? 0) * Double(multiplier)).rounded())
     }
 
     // MARK: - Access
@@ -100,6 +100,9 @@ final class Model: ObservableObject {
         endAccess(scopedInput)
         scopedInput = beginAccess(url)
         input = url
+        analysis = nil
+        issues = []
+        thumbnail = nil
         resultPlayer = nil
         resultURL = nil
         report = nil
@@ -111,11 +114,57 @@ final class Model: ObservableObject {
                 let a = try await SourceProbe.analyse(url)
                 analysis = a
                 issues = SourceProbe.validate(a, multiplier: multiplier, codec: codec)
+                thumbnail = await Self.posterFrame(for: url)
             } catch let e {
                 analysis = nil
                 issues = []
                 error = "Could not read that file: \(errorText(e))"
             }
+        }
+    }
+
+    /// Grab one frame from the clip to show in the source card.
+    nonisolated static func posterFrame(for url: URL) async -> NSImage? {
+        let asset = AVURLAsset(url: url)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 720, height: 720)
+        let duration = (try? await asset.load(.duration))?.seconds ?? 0
+        let time = CMTime(seconds: min(0.5, max(0, duration / 2)), preferredTimescale: 600)
+        do {
+            let result = try await generator.image(at: time)
+            return NSImage(cgImage: result.image, size: .zero)
+        } catch {
+            return nil
+        }
+    }
+
+    // MARK: - Pickers
+
+    func openPanel() {
+        originalPlayer?.pause()
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.title = "Choose a video"
+        if panel.runModal() == .OK, let url = panel.url {
+            load(url)
+        }
+    }
+
+    func chooseOutputFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = destinationFolder
+        panel.prompt = "Choose"
+        panel.title = "Where should the result go?"
+        if panel.runModal() == .OK, let url = panel.url {
+            setOutputDirectory(url)
         }
     }
 
@@ -171,7 +220,6 @@ final class Model: ObservableObject {
                 report = r
                 resultURL = out
                 resultPlayer = AVPlayer(url: out)
-                tab = .preview
             } catch let e {
                 error = errorText(e)
             }
@@ -182,11 +230,34 @@ final class Model: ObservableObject {
 
     // MARK: - Output helpers
 
-    func copyResult(to directory: URL) {
+    func revealInFinder() {
+        guard let url = resultURL else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    func revealDestination() {
+        NSWorkspace.shared.activateFileViewerSelecting([destinationFolder])
+    }
+
+    /// Ask where to save a copy, then copy the result there.
+    func saveCopyPanel() {
         guard let src = resultURL else { return }
-        let scoped = directory.startAccessingSecurityScopedResource()
-        defer { if scoped { directory.stopAccessingSecurityScopedResource() } }
-        let dest = directory.appendingPathComponent(src.lastPathComponent)
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = src.lastPathComponent
+        panel.canCreateDirectories = true
+        panel.directoryURL = destinationFolder
+        panel.title = "Save a copy"
+        if panel.runModal() == .OK, let dest = panel.url {
+            saveCopy(to: dest)
+        }
+    }
+
+    func saveCopy(to dest: URL) {
+        guard let src = resultURL else { return }
+        if dest.standardizedFileURL == src.standardizedFileURL { return }
+        let folder = dest.deletingLastPathComponent()
+        let scoped = folder.startAccessingSecurityScopedResource()
+        defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
         do {
             if FileManager.default.fileExists(atPath: dest.path) {
                 try FileManager.default.removeItem(at: dest)
@@ -198,11 +269,6 @@ final class Model: ObservableObject {
         } catch let e {
             error = "Could not save the file: \(errorText(e))"
         }
-    }
-
-    func revealInFinder() {
-        guard let url = resultURL else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
     func resultSize() -> String {

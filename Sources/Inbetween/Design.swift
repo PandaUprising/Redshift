@@ -70,12 +70,73 @@ struct FieldLabel: View {
     var body: some View { Text(text).font(.callout).foregroundStyle(Color.muted) }
 }
 
-func section<C: View>(_ title: String, _ content: C) -> some View {
-    VStack(alignment: .leading, spacing: 12) {
-        Text(title).font(.headline)
-        content
+/// Small uppercase title above a group of controls.
+struct PanelTitle: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text.uppercased())
+            .font(.caption2.weight(.semibold))
+            .tracking(0.8)
+            .foregroundStyle(Color.muted)
     }
-    .padding(18)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .glassCard()
+}
+
+/// A small rounded glass label for metadata.
+struct Chip: View {
+    let text: String
+    let icon: String?
+
+    init(_ text: String, icon: String? = nil) {
+        self.text = text
+        self.icon = icon
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if let icon {
+                Image(systemName: icon).font(.caption2)
+            }
+            Text(text).font(.caption).monospacedDigit().lineLimit(1)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .foregroundStyle(Color.ink)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.15), lineWidth: 0.5))
+    }
+}
+
+/// A large tile for a preset speed-up factor.
+struct FactorTile: View {
+    let value: Int
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text("\(value)×")
+                .font(.title3.weight(.semibold))
+                .monospacedDigit()
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .background(fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .strokeBorder(stroke, lineWidth: selected ? 1.5 : 1))
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.15), value: selected)
+        .animation(.easeOut(duration: 0.15), value: hovering)
+    }
+
+    private var fill: Color {
+        if selected { return Color.accent.opacity(0.25) }
+        return Color.white.opacity(hovering ? 0.12 : 0.05)
+    }
+
+    private var stroke: Color {
+        selected ? Color.accent : Color.white.opacity(0.16)
+    }
 }
