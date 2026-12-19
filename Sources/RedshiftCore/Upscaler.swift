@@ -166,7 +166,7 @@ public final class SuperResolutionStage {
                   ) else {
                 throw InterpolationError.badConfiguration("Could not build upscale parameters.")
             }
-            try await processor.process(parameters: params)
+            try await processor.processAndWait(params)
             prevSrc = src
             prevOut = dst
             return outPB

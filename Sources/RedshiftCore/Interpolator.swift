@@ -145,6 +145,7 @@ public final class Interpolator {
                     progress: @escaping (Double) -> Void) async throws -> InterpolationReport {
         let started = Date()
         var debugLines: [String] = []
+        var samples: [String] = []
         var convertedForFRC = 0
 
         let speed = options.speed > 0 ? options.speed : 1.0
@@ -458,8 +459,10 @@ public final class Interpolator {
 
                 // Stage 1: super resolution turns the source frame into a bigger one.
                 var frameBuffer = current
+                if sourceFrames == 1 { samples.append("first reader frame pixel: \(PixelSample.rghaCenter(current))") }
                 if let upscaleFrame {
                     frameBuffer = try await upscaleFrame(frameBuffer, gridTime(seconds))
+                    if sourceFrames == 1 { samples.append("first upscaled frame pixel: \(PixelSample.rghaCenter(frameBuffer))") }
                 }
                 // Frame-rate conversion needs source frames in its own buffer
                 // layout (pixel format, padding and IOSurface backing). Copy
@@ -467,6 +470,7 @@ public final class Interpolator {
                 if doFRC, doUpscale, let converter = frcConverter {
                     frameBuffer = try converter.convert(frameBuffer)
                     convertedForFRC += 1
+                    if sourceFrames == 1 { samples.append("first converted frame pixel: \(PixelSample.rghaCenter(frameBuffer))") }
                 }
 
                 // Stage 2: frame-rate conversion (or just emit the frame).
@@ -502,7 +506,10 @@ public final class Interpolator {
                         throw InterpolationError.badConfiguration("Could not build conversion parameters.")
                     }
 
-                    try await oc.process(parameters: params)
+                    try await oc.processAndWait(params)
+                    if sourceFrames == 2, let first = destFrames.first {
+                        samples.append("first interpolated frame pixel: \(PixelSample.rghaCenter(first.buffer))")
+                    }
 
                     for (i, f) in destFrames.enumerated() {
                         try await emit(f.buffer, at: prev.seconds + delta * phases[i])
@@ -522,6 +529,7 @@ public final class Interpolator {
             vIn.markAsFinished()
             report.motionBlurApplied = options.motionBlur
             if doFRC { debugLines.append("interpolated input frames converted: \(convertedForFRC)") }
+            debugLines.append(contentsOf: samples)
             report.debugLines = debugLines
             report.sourceFrames = sourceFrames
             report.expectedFrames = sourceFrames + (mult - 1) * max(0, sourceFrames - 1)

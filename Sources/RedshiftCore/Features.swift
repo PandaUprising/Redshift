@@ -32,6 +32,56 @@ public enum PixelFormatAttribute {
     }
 }
 
+// MARK: - Frame processor helper
+
+extension VTFrameProcessor {
+    /// Runs one `process(parameters:)` call and waits until the processor has
+    /// finished writing its destination frame(s). The async overload can return
+    /// before the output is written, so the completion-handler form is used.
+    func processAndWait(_ parameters: any VTFrameProcessorParameters) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            process(parameters: parameters) { _, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume()
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Pixel sample (diagnostics)
+
+/// Reads the centre pixel of an RGhA frame so pipeline details can show whether
+/// a stage produced real image data.
+public enum PixelSample {
+    public static func rghaCenter(_ buffer: CVPixelBuffer) -> String {
+        let fmt = CVPixelBufferGetPixelFormatType(buffer)
+        guard fmt == kCVPixelFormatType_64RGBAHalf else {
+            return "format \(PixelFormatAttribute.name(fmt))"
+        }
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        let w = CVPixelBufferGetWidth(buffer), h = CVPixelBufferGetHeight(buffer)
+        guard w > 0, h > 0, let base = CVPixelBufferGetBaseAddress(buffer) else { return "no base address" }
+        let row = CVPixelBufferGetBytesPerRow(buffer)
+        let p = base.advanced(by: (h / 2) * row + (w / 2) * 8).assumingMemoryBound(to: UInt16.self)
+        let c = (0..<4).map { String(format: "%.3f", halfToFloat(p[$0])) }
+        return "RGBA \(c.joined(separator: " "))"
+    }
+
+    /// IEEE 754 half-precision bits to Float (avoids Float16, which needs arm64).
+    public static func halfToFloat(_ bits: UInt16) -> Float {
+        let sign: Float = (bits & 0x8000) != 0 ? -1 : 1
+        let exp = Int((bits >> 10) & 0x1F)
+        let frac = Int(bits & 0x3FF)
+        if exp == 0 { return sign * Float(frac) * powf(2, -24) }
+        if exp == 31 { return frac == 0 ? sign * .infinity : .nan }
+        return sign * (1 + Float(frac) / 1024) * powf(2, Float(exp - 15))
+    }
+}
+
 // MARK: - Pixel buffer conversion
 
 /// Converts pixel buffers to another pixel format and/or size with
@@ -337,7 +387,7 @@ public final class MotionBlurStage {
             throw InterpolationError.badConfiguration("Could not build motion blur parameters.")
         }
         first = false
-        try await processor.process(parameters: params)
+        try await processor.processAndWait(params)
         return outPB
     }
 

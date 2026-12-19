@@ -191,7 +191,7 @@ swift build -c release
 | `--overwrite` | Replace an existing output; without it the CLI refuses |
 | `--list` | Print the analysis and exit, without doing work |
 | `--capabilities` | Print what this Mac supports (interpolation, Super Resolution, motion blur) and exit |
-| `--debug` | Print pipeline details after a run: pixel formats, conversion target and how many frames were converted |
+| `--debug` | Print pipeline details after a run: pixel formats, conversion target, how many frames were converted and a pixel sample from each stage |
 | `--version` | Print the version and exit |
 
 Exit codes: `0` when every file succeeded, `1` when a job failed, `2` for bad
