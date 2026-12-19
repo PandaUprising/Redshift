@@ -17,12 +17,18 @@
 
 </div>
 
-Inbetween smooths a clip into a higher frame rate — **2×, 4× or 8×** from the
-presets, or any factor from 2 to 8. It uses Apple's VideoToolbox
-`VTFrameProcessor` frame-rate-conversion pipeline, the same technology behind
-Final Cut Pro's frame interpolation.
+Inbetween makes a clip smoother, sharper, or both:
 
-No model download. No network. No cloud. The work runs on the silicon.
+- **Smooth** — frame interpolation to 2×, 4× or 8× from the presets, or any
+  factor from 2 to 8.
+- **Sharpen** — ML Super Resolution upscaling for clips up to 1080p (macOS 26+
+  and a one-time Apple model download).
+- **Both** — upscale first, then interpolate.
+
+It uses Apple's VideoToolbox `VTFrameProcessor` pipeline, the same technology
+behind Final Cut Pro's frame interpolation. Everything runs on the silicon.
+Interpolation needs no download and no network. Super Resolution downloads its
+model once from Apple, with your permission.
 
 One engine, two front ends — a SwiftUI app and a CLI for batch jobs.
 
@@ -67,8 +73,16 @@ double-clickable `Inbetween.app` bundle.
 
 ## The app
 
-Drop a clip on the window, pick a speed-up factor, and press **Interpolate**.
-The output keeps the source codec and container by default, at high quality.
+Drop a clip on the window, pick a mode, and press **Interpolate**. The output
+keeps the source codec and container by default, at high quality.
+
+### Modes
+
+| Mode | What it does |
+|---|---|
+| **Smooth** | Frame interpolation only, at the factor you pick |
+| **Sharpen** | ML upscale only (up to 1920 × 1080 input, macOS 26+) |
+| **Both** | Upscale first, then interpolate the bigger frames |
 
 The window has two parts:
 
@@ -76,8 +90,11 @@ The window has two parts:
 
 - **Source card** — a thumbnail frame, the file name, and glass chips for
   resolution, frame rate, duration, codec and audio.
+- **Mode** — Smooth, Sharpen or Both.
 - **Factor** — large tiles for 2×, 4× and 8×, plus a stepper for any factor
-  from 2 to 8. A live line shows the output frame rate.
+  from 2 to 8. A live line shows the output frame rate. Hidden in Sharpen.
+- **Super Resolution** — scale tiles, the new output size, and the model card.
+  If the model is missing, a **Download model** button shows its progress.
 - **Output** — follows the source file by default (HEVC, H.264 or ProRes), with
   a menu if you want a different codec. Warnings show right under it.
 - **Save to** — the destination folder, the final file name, and an overwrite
@@ -124,7 +141,8 @@ swift build -c release
 |---|---|
 | `--input <file>` | Repeatable. Bare paths also work: `inbetween-cli clip.mp4` |
 | `--output <file>` | Defaults to `<input>.<N>x.mov`, or `.mp4` for H.264 |
-| `--multiplier <N>` | Speed-up factor, 2–8. Presets are 2×, 4× and 8×. Default `2` |
+| `--multiplier <N>` | Speed-up factor, 2–8. Presets are 2×, 4× and 8×. Default `2`. Use `1` with `--upscale` for upscale only |
+| `--upscale <N>` | Super Resolution scale factor (macOS 26+, model must already be downloaded) |
 | `--codec <hevc\|h264\|prores422>` | Default `hevc` |
 | `--quality <0.4–1.0>` | HEVC/H.264 only. Default `0.85` |
 | `--fast` | Trade quality for speed |
@@ -183,7 +201,8 @@ the end-to-end tests skip instead of failing.
 ```
 Sources/InbetweenCore/     the engine
   SourceProbe.swift        analysis + validation
-  Interpolator.swift       the VideoToolbox pipeline
+  Interpolator.swift       the VideoToolbox pipeline (upscale, interpolate, or both)
+  Upscaler.swift           Super Resolution support and model download
 Sources/Inbetween/         the SwiftUI app
   App.swift                window, toolbar, menus
   SidebarView.swift        source card, settings, result, run button
@@ -253,9 +272,11 @@ allowed but warned about, since most players and editors cap at 60 fps.
 ## Known limits
 
 - Video tracks with variable frame rates are treated as their nominal rate.
-- No Super Resolution or Motion Blur processors yet, although the same SDK
-  exposes `VTFrameProcessorSuperResolutionScaler` and
-  `VTFrameProcessorMotionBlur`.
+- No Motion Blur processor yet, although the same SDK exposes
+  `VTMotionBlurConfiguration`.
+- Super Resolution needs macOS 26 or later, Apple Silicon, clips up to
+  1920 × 1080, and a one-time model download. The CLI fails with a clear
+  message if the model is missing; download it in the app first.
 - Not signed with a developer certificate, so Gatekeeper will complain if you
   share the built app.
 - Liquid Glass surfaces need macOS 26 or later. On older macOS versions the app

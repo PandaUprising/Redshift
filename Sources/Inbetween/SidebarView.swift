@@ -114,34 +114,50 @@ struct SidebarView: View {
 
     private var settingsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            PanelTitle("Interpolation")
+            PanelTitle("Mode")
                 .padding(.top, 2)
 
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    ForEach(InterpolationOptions.presetMultipliers, id: \.self) { value in
-                        FactorTile(value: value, selected: model.multiplier == value) {
-                            model.setMultiplier(value)
+            HStack(spacing: 8) {
+                ForEach(EnhanceMode.allCases, id: \.self) { m in
+                    ModeTile(title: m.title, icon: m.icon, selected: model.mode == m) {
+                        model.setMode(m)
+                    }
+                }
+            }
+
+            if model.mode != .sharpen {
+                VStack(alignment: .leading, spacing: 10) {
+                    PanelTitle("Interpolation")
+
+                    HStack(spacing: 8) {
+                        ForEach(InterpolationOptions.presetMultipliers, id: \.self) { value in
+                            FactorTile(value: value, selected: model.multiplier == value) {
+                                model.setMultiplier(value)
+                            }
                         }
                     }
-                }
 
-                HStack {
-                    Text("Custom factor").font(.callout).foregroundStyle(Color.muted)
-                    Spacer()
-                    Stepper(value: Binding(get: { model.multiplier },
-                                           set: { model.setMultiplier($0) }),
-                            in: InterpolationOptions.multiplierRange) {
-                        Text("\(model.multiplier)×")
-                            .font(.callout.weight(.semibold))
-                            .monospacedDigit()
+                    HStack {
+                        Text("Custom factor").font(.callout).foregroundStyle(Color.muted)
+                        Spacer()
+                        Stepper(value: Binding(get: { model.multiplier },
+                                               set: { model.setMultiplier($0) }),
+                                in: InterpolationOptions.multiplierRange) {
+                            Text("\(model.multiplier)×")
+                                .font(.callout.weight(.semibold))
+                                .monospacedDigit()
+                        }
                     }
+
+                    fpsLine
                 }
-
-                fpsLine
-
-                if !model.issues.isEmpty { issueList }
             }
+
+            if model.mode != .smooth {
+                upscaleSection
+            }
+
+            if !model.issues.isEmpty { issueList }
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
@@ -180,6 +196,92 @@ struct SidebarView: View {
             }
         }
         .onChange(of: model.multiplier) { _, _ in model.refreshValidation() }
+    }
+
+    private var upscaleSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            PanelTitle("Super Resolution")
+
+            if !UpscaleSupport.availableScaleFactors.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(UpscaleSupport.availableScaleFactors, id: \.self) { value in
+                        FactorTile(value: value, selected: model.upscaleFactor == value) {
+                            model.setUpscaleFactor(value)
+                        }
+                    }
+                }
+            }
+
+            resolutionLine
+            upscaleModelCard
+        }
+    }
+
+    @ViewBuilder
+    private var resolutionLine: some View {
+        if let a = model.analysis {
+            let up = model.effectiveUpscale
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.up.left.and.arrow.down.right").font(.caption)
+                Text("\(a.width) × \(a.height) → \(a.width * up) × \(a.height * up)")
+                    .font(.caption.weight(.semibold))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(Color.accent)
+        }
+    }
+
+    @ViewBuilder
+    private var upscaleModelCard: some View {
+        if model.analysis != nil {
+            switch model.upscaleState {
+            case .unsupported:
+                Text("Upscaling isn't supported on this Mac. It needs macOS 26 or later with Apple Silicon.")
+                    .font(.caption)
+                    .foregroundStyle(Color.warn)
+                    .fixedSize(horizontal: false, vertical: true)
+            case .invalid:
+                Text("Upscaling works on clips up to \(SourceProbe.maxUpscaleWidth) × \(SourceProbe.maxUpscaleHeight).")
+                    .font(.caption)
+                    .foregroundStyle(Color.warn)
+                    .fixedSize(horizontal: false, vertical: true)
+            case .ready:
+                Label("Super Resolution model ready", systemImage: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(Color.good)
+            case .downloadRequired:
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Super Resolution needs a one-time model download from Apple.")
+                        .font(.caption)
+                        .foregroundStyle(Color.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Download model") { model.startUpscaleDownload() }
+                        .font(.caption)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+            case .downloading(let p):
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Downloading model…").font(.caption).foregroundStyle(Color.muted)
+                        Spacer()
+                        Text("\(Int(min(max(p, 0), 1) * 100))%")
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(Color.muted)
+                    }
+                    ProgressView(value: min(max(p, 0), 1))
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+            }
+        }
     }
 
     private var fpsLine: some View {
@@ -255,7 +357,10 @@ struct SidebarView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
-                    factRow("Output", "\(Int(model.outputFPS.rounded())) fps")
+                    if r.outputWidth > 0 && r.outputHeight > 0 {
+                        factRow("Size", "\(r.outputWidth) × \(r.outputHeight)")
+                    }
+                    factRow("Frame rate", "\(Int(model.outputFPS.rounded())) fps")
                     factRow("Duration", formatTime(r.durationSeconds))
                     factRow("Time taken", String(format: "%.1f s", r.elapsedSeconds))
                     factRow("Size", model.resultSize())

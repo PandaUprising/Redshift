@@ -15,6 +15,29 @@ enum CompareMode: String, CaseIterable {
     var icon: String { self == .wipe ? "rectangle.split.2x1" : "rectangle.split.2x2" }
 }
 
+/// What the run does: smooth frames, sharpen resolution, or both.
+enum EnhanceMode: String, CaseIterable {
+    case smooth
+    case sharpen
+    case both
+
+    var title: String {
+        switch self {
+        case .smooth: return "Smooth"
+        case .sharpen: return "Sharpen"
+        case .both: return "Both"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .smooth: return "speedometer"
+        case .sharpen: return "wand.and.stars"
+        case .both: return "sparkles"
+        }
+    }
+}
+
 @MainActor
 final class Model: ObservableObject {
     // MARK: Source
@@ -24,12 +47,17 @@ final class Model: ObservableObject {
     @Published var thumbnail: NSImage?
 
     // MARK: Settings
+    @Published var mode: EnhanceMode = .smooth
     @Published var multiplier = 2
+    @Published var upscaleFactor = 2
     @Published var overwrite = false
     @Published var outputDirectory: URL?
     @Published var outputName: String?
     /// nil means "same as the input file".
     @Published var codecOverride: OutputCodec?
+
+    // MARK: Upscale model
+    @Published var upscaleState: UpscaleModelState = .unsupported
 
     // MARK: Players (created once per source/result, reused by the canvas)
     @Published var originalPlayer: AVPlayer?
@@ -43,6 +71,7 @@ final class Model: ObservableObject {
     @Published var resultURL: URL?
 
     private var runTask: Task<Void, Never>?
+    private var modelDownload: AnyObject?
 
     // Security-scoped URLs keep access after the picker or drop closes.
     private var scopedInput: URL?
@@ -75,6 +104,21 @@ final class Model: ObservableObject {
         codec == .proRes422 ? codec.rawValue : "\(codec.rawValue) · high quality"
     }
 
+    // MARK: - Effective settings
+
+    /// Multiplier actually sent to the engine (1 for sharpen-only runs).
+    var effectiveMultiplier: Int { mode == .sharpen ? 1 : multiplier }
+
+    /// Upscale factor actually sent to the engine (1 for smooth-only runs).
+    var effectiveUpscale: Int { mode == .smooth ? 1 : upscaleFactor }
+
+    var outputWidth: Int { (analysis?.width ?? 0) * effectiveUpscale }
+    var outputHeight: Int { (analysis?.height ?? 0) * effectiveUpscale }
+
+    var fpsOut: Int {
+        Int(((analysis?.fps ?? 0) * Double(effectiveMultiplier)).rounded())
+    }
+
     // MARK: - Naming
 
     /// Where the finished file will be written: the chosen folder if there is
@@ -95,8 +139,18 @@ final class Model: ObservableObject {
     }
 
     var defaultName: String {
+        let base = outputName?.isEmpty == false ? outputName! : nil
         let stem = input?.deletingPathExtension().lastPathComponent ?? "clip"
-        return (outputName?.isEmpty == false ? outputName! : "\(stem)x\(multiplier)").appending(".\(outputExtension)")
+        let name: String
+        switch mode {
+        case .smooth:
+            name = base ?? "\(stem)x\(multiplier)"
+        case .sharpen:
+            name = base ?? "\(stem)-up\(upscaleFactor)x"
+        case .both:
+            name = base ?? "\(stem)-up\(upscaleFactor)x-\(multiplier)x"
+        }
+        return name.appending(".\(outputExtension)")
     }
 
     var outputURL: URL? {
@@ -110,11 +164,13 @@ final class Model: ObservableObject {
     }
 
     var canRun: Bool {
-        input != nil && !running && !issues.contains { $0.severity == .blocker }
-    }
-
-    var fpsOut: Int {
-        Int(((analysis?.fps ?? 0) * Double(multiplier)).rounded())
+        guard input != nil, !running, !issues.contains(where: { $0.severity == .blocker }) else {
+            return false
+        }
+        if mode != .smooth {
+            return upscaleState == .ready
+        }
+        return true
     }
 
     // MARK: - Access
@@ -142,12 +198,15 @@ final class Model: ObservableObject {
         report = nil
         error = nil
         progress = 0
+        upscaleState = .unsupported
         originalPlayer = AVPlayer(url: url)
         Task {
             do {
                 let a = try await SourceProbe.analyse(url)
                 analysis = a
-                issues = SourceProbe.validate(a, multiplier: multiplier, codec: codec)
+                issues = SourceProbe.validate(a, multiplier: effectiveMultiplier, codec: codec,
+                                              upscaleFactor: effectiveUpscale)
+                refreshUpscaleState()
                 thumbnail = await Self.posterFrame(for: url)
             } catch let e {
                 analysis = nil
@@ -208,6 +267,13 @@ final class Model: ObservableObject {
         outputDirectory = url
     }
 
+    // MARK: - Settings
+
+    func setMode(_ value: EnhanceMode) {
+        mode = value
+        refreshValidation()
+    }
+
     func setMultiplier(_ value: Int) {
         let clamped = min(max(value, InterpolationOptions.multiplierRange.lowerBound),
                           InterpolationOptions.multiplierRange.upperBound)
@@ -215,9 +281,67 @@ final class Model: ObservableObject {
         refreshValidation()
     }
 
+    func setUpscaleFactor(_ value: Int) {
+        upscaleFactor = value
+        refreshValidation()
+    }
+
     func refreshValidation() {
+        refreshUpscaleState()
         guard let a = analysis else { return }
-        issues = SourceProbe.validate(a, multiplier: multiplier, codec: codec)
+        issues = SourceProbe.validate(a, multiplier: effectiveMultiplier, codec: codec,
+                                      upscaleFactor: effectiveUpscale)
+    }
+
+    func refreshUpscaleState() {
+        guard mode != .smooth else {
+            if !running { upscaleState = .unsupported }
+            return
+        }
+        let factors = UpscaleSupport.availableScaleFactors
+        if !factors.isEmpty && !factors.contains(upscaleFactor) {
+            upscaleFactor = factors[0]
+        }
+        guard let a = analysis else { return }
+        let state = UpscaleSupport.modelState(width: a.width, height: a.height, scaleFactor: upscaleFactor)
+        // Keep an active download's progress while the model is still downloading.
+        if case .downloading(let current) = upscaleState, case .downloading(let fresh) = state {
+            upscaleState = .downloading(max(current, fresh))
+        } else {
+            upscaleState = state
+        }
+    }
+
+    // MARK: - Model download
+
+    func startUpscaleDownload() {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), let a = analysis {
+            guard let dl = UpscaleModelDownload(width: a.width, height: a.height,
+                                                scaleFactor: upscaleFactor) else {
+                upscaleState = .invalid
+                return
+            }
+            modelDownload = dl
+            upscaleState = .downloading(0)
+            dl.start(progress: { [weak self] p in
+                guard let self else { return }
+                if case .downloading = self.upscaleState {
+                    self.upscaleState = .downloading(p)
+                }
+            }, completion: { [weak self] error in
+                guard let self else { return }
+                if let error {
+                    self.error = "Model download failed: \(error.localizedDescription)"
+                    self.upscaleState = .downloadRequired
+                } else {
+                    self.upscaleState = .ready
+                }
+                self.modelDownload = nil
+                self.refreshValidation()
+            })
+        }
+        #endif
     }
 
     // MARK: - Running
@@ -236,11 +360,12 @@ final class Model: ObservableObject {
         resultPlayer = nil
         resultURL = nil
 
-        let options = InterpolationOptions(multiplier: multiplier,
+        let options = InterpolationOptions(multiplier: effectiveMultiplier,
                                           prioritizeQuality: true,
                                           codec: codec,
                                           quality: Self.fixedQuality,
-                                          overwrite: overwrite)
+                                          overwrite: overwrite,
+                                          upscaleFactor: effectiveUpscale)
         let engine = Interpolator()
         let known = analysis
 

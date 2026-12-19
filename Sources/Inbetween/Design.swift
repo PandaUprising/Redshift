@@ -140,3 +140,41 @@ struct FactorTile: View {
         selected ? Color.accent : Color.white.opacity(0.16)
     }
 }
+
+/// A tile for one of the three modes: Smooth, Sharpen, Both.
+struct ModeTile: View {
+    let title: String
+    let icon: String
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .semibold))
+                Text(title)
+                    .font(.caption.weight(.semibold))
+            }
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .background(fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .strokeBorder(stroke, lineWidth: selected ? 1.5 : 1))
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.15), value: selected)
+        .animation(.easeOut(duration: 0.15), value: hovering)
+    }
+
+    private var fill: Color {
+        if selected { return Color.accent.opacity(0.25) }
+        return Color.white.opacity(hovering ? 0.12 : 0.05)
+    }
+
+    private var stroke: Color {
+        selected ? Color.accent : Color.white.opacity(0.16)
+    }
+}

@@ -27,10 +27,12 @@ public struct InterpolationOptions {
     public var codec: OutputCodec = .hevc
     public var quality: Double = 0.85          // 0.4 ... 1.0, ignored for ProRes
     public var overwrite: Bool = false
+    /// Super Resolution scale factor. 1 turns upscaling off.
+    public var upscaleFactor: Int = 1
 
     public init(multiplier: Int = 2, prioritizeQuality: Bool = true,
                 codec: OutputCodec = .hevc, quality: Double = 0.85,
-                overwrite: Bool = false) {
+                overwrite: Bool = false, upscaleFactor: Int = 1) {
         // The multiplier is checked by SourceProbe.validate; quality is clamped
         // here so an out-of-range AVQualityKey can never reach the writer.
         self.multiplier = multiplier
@@ -38,6 +40,7 @@ public struct InterpolationOptions {
         self.codec = codec
         self.quality = min(max(quality, Self.qualityRange.lowerBound), Self.qualityRange.upperBound)
         self.overwrite = overwrite
+        self.upscaleFactor = upscaleFactor
     }
 
     /// The advertised presets; any integer in this range is accepted, so a
@@ -60,6 +63,8 @@ public struct InterpolationReport {
     public var droppedFrames: Int = 0
     public var audioSamples: Int = 0
     public var outputSizeBytes: Int = 0
+    public var outputWidth: Int = 0
+    public var outputHeight: Int = 0
     public var durationSeconds: Double = 0
     public var elapsedSeconds: Double = 0
     public var warnings: [String] = []
@@ -80,6 +85,8 @@ public enum InterpolationError: LocalizedError {
     case writerFailed(String)
     case appendFailed(String)
     case cancelled
+    case unsupportedUpscale
+    case upscaleModelMissing
 
     public var message: String { errorDescription ?? "unknown error" }
 
@@ -88,10 +95,12 @@ public enum InterpolationError: LocalizedError {
         case .unsupported: return "Frame-rate conversion isn't supported on this Mac."
         case .noVideoTrack: return "That file has no video track."
         case .badConfiguration(let m): return "Couldn't configure the processor: \(m)"
-        case .invalidInput(let m): return "Can't interpolate this file: \(m)"
+        case .invalidInput(let m): return "Can't process this file: \(m)"
         case .writerFailed(let m): return "Export failed: \(m)"
         case .appendFailed(let m): return "A frame was rejected by the writer: \(m)"
         case .cancelled: return "Interpolation cancelled."
+        case .unsupportedUpscale: return "Super Resolution upscaling isn't supported on this Mac."
+        case .upscaleModelMissing: return "The Super Resolution model isn't downloaded. Download it in the app first."
         }
     }
 }
@@ -113,7 +122,16 @@ public final class Interpolator {
                     progress: @escaping (Double) -> Void) async throws -> InterpolationReport {
         let started = Date()
 
-        guard VTFrameRateConversionConfiguration.isSupported else { throw InterpolationError.unsupported }
+        let doUpscale = options.upscaleFactor > 1
+        let mult = options.multiplier >= 2 ? options.multiplier : 1
+        let doFRC = mult >= 2
+
+        if doFRC {
+            guard VTFrameRateConversionConfiguration.isSupported else { throw InterpolationError.unsupported }
+        }
+        if !doFRC && !doUpscale {
+            throw InterpolationError.invalidInput("Nothing to do: turn on interpolation or upscaling.")
+        }
 
         // MARK: Source
         let asset = AVURLAsset(url: input)
@@ -129,6 +147,9 @@ public final class Interpolator {
         // zero so the writer session (which starts at zero) has no gap at the front.
         let offset = startTime.isFinite ? startTime : 0
         let width = Int(size.width.rounded()), height = Int(size.height.rounded())
+        let scale = doUpscale ? options.upscaleFactor : 1
+        let outputWidth = width * scale
+        let outputHeight = height * scale
 
         // MARK: Validate before doing any work
         let analysis: SourceAnalysis
@@ -137,41 +158,113 @@ public final class Interpolator {
         } else {
             analysis = try await SourceProbe.analyse(input)
         }
-        let issues = SourceProbe.validate(analysis, multiplier: options.multiplier, codec: options.codec)
+        let issues = SourceProbe.validate(analysis, multiplier: options.multiplier,
+                                          codec: options.codec, upscaleFactor: options.upscaleFactor)
         let blockers = issues.filter { $0.severity == .blocker }.map { $0.message }
         if !blockers.isEmpty { throw InterpolationError.invalidInput(blockers.joined(separator: "\n")) }
 
         var report = InterpolationReport()
         report.durationSeconds = duration.seconds
+        report.outputWidth = outputWidth
+        report.outputHeight = outputHeight
         report.warnings = issues.filter { $0.severity == .warning }.map { $0.message }
 
-        // MARK: Processor
-        guard let config = VTFrameRateConversionConfiguration(
-            frameWidth: width,
-            frameHeight: height,
-            usePrecomputedFlow: false,
-            qualityPrioritization: options.prioritizeQuality ? .quality : .normal,
-            revision: VTFrameRateConversionConfiguration.defaultRevision
-        ) else {
-            throw InterpolationError.badConfiguration("\(width)×\(height) is outside the supported frame size range.")
+        var pixelFormat: OSType = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+
+        // MARK: Super Resolution (optional, macOS 26+)
+        var upscaleFrame: ((CVPixelBuffer, CMTime) async throws -> CVPixelBuffer)?
+        var srProcessor: VTFrameProcessor?
+        #if compiler(>=6.2)
+        if doUpscale {
+            guard #available(macOS 26.0, *) else { throw InterpolationError.unsupportedUpscale }
+            guard let srConfig = VTSuperResolutionScalerConfiguration(
+                frameWidth: width,
+                frameHeight: height,
+                scaleFactor: options.upscaleFactor,
+                inputType: .video,
+                usePrecomputedFlow: false,
+                qualityPrioritization: .normal,
+                revision: VTSuperResolutionScalerConfiguration.defaultRevision
+            ) else {
+                throw InterpolationError.badConfiguration("\(width)×\(height) can't be upscaled by \(options.upscaleFactor)×.")
+            }
+            guard srConfig.configurationModelStatus == .ready else {
+                throw InterpolationError.upscaleModelMissing
+            }
+            let srFmtValue = srConfig.sourcePixelBufferAttributes[kCVPixelBufferPixelFormatTypeKey as String]
+            pixelFormat = (srFmtValue as? [OSType])?.first ??
+                          (srFmtValue as? OSType) ??
+                          pixelFormat
+            var srPoolOut: CVPixelBufferPool?
+            let srStatus = CVPixelBufferPoolCreate(nil, nil, srConfig.destinationPixelBufferAttributes as CFDictionary, &srPoolOut)
+            guard srStatus == kCVReturnSuccess, let srPool = srPoolOut else {
+                throw InterpolationError.badConfiguration("Could not create an upscale pixel buffer pool.")
+            }
+            let processorSR = VTFrameProcessor()
+            try processorSR.startSession(configuration: srConfig)
+            srProcessor = processorSR
+            var prevSrc: VTFrameProcessorFrame?
+            var prevOut: VTFrameProcessorFrame?
+            upscaleFrame = { buffer, time in
+                guard let srcFrame = VTFrameProcessorFrame(buffer: buffer, presentationTimeStamp: time) else {
+                    throw InterpolationError.badConfiguration("Could not describe a source frame for upscaling.")
+                }
+                var pb: CVPixelBuffer?
+                let status = CVPixelBufferPoolCreatePixelBuffer(nil, srPool, &pb)
+                guard status == kCVReturnSuccess, let outPB = pb,
+                      let dstFrame = VTFrameProcessorFrame(buffer: outPB, presentationTimeStamp: time),
+                      let params = VTSuperResolutionScalerParameters(
+                        sourceFrame: srcFrame,
+                        previousFrame: prevSrc,
+                        previousOutputFrame: prevOut,
+                        opticalFlow: nil,
+                        submissionMode: prevSrc == nil ? .random : .sequential,
+                        destinationFrame: dstFrame
+                      ) else {
+                    throw InterpolationError.badConfiguration("Could not build upscale parameters.")
+                }
+                try await processorSR.process(parameters: params)
+                prevSrc = srcFrame
+                prevOut = dstFrame
+                return outPB
+            }
         }
+        #else
+        if doUpscale { throw InterpolationError.unsupportedUpscale }
+        #endif
+        defer { srProcessor?.endSession() }
 
-        let processor = VTFrameProcessor()
-        try processor.startSession(configuration: config)
-        defer { processor.endSession() }
-
-        let attrs = config.sourcePixelBufferAttributes
-        let fmtValue = attrs[kCVPixelBufferPixelFormatTypeKey as String]
-        let pixelFormat: OSType =
-            (fmtValue as? [OSType])?.first ??
-            (fmtValue as? OSType) ??
-            kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-
-        var poolOut: CVPixelBufferPool?
-        let poolStatus = CVPixelBufferPoolCreate(nil, nil, config.destinationPixelBufferAttributes as CFDictionary, &poolOut)
-        guard poolStatus == kCVReturnSuccess, let pool = poolOut else {
-            throw InterpolationError.badConfiguration("Could not create a destination pixel buffer pool.")
+        // MARK: Frame Rate Conversion (optional)
+        var frcProcessor: VTFrameProcessor?
+        var frcPool: CVPixelBufferPool?
+        if doFRC {
+            guard let config = VTFrameRateConversionConfiguration(
+                frameWidth: outputWidth,
+                frameHeight: outputHeight,
+                usePrecomputedFlow: false,
+                qualityPrioritization: options.prioritizeQuality ? .quality : .normal,
+                revision: VTFrameRateConversionConfiguration.defaultRevision
+            ) else {
+                throw InterpolationError.badConfiguration("\(outputWidth)×\(outputHeight) is outside the supported frame size range.")
+            }
+            let processor = VTFrameProcessor()
+            try processor.startSession(configuration: config)
+            frcProcessor = processor
+            if !doUpscale {
+                let attrs = config.sourcePixelBufferAttributes
+                let fmtValue = attrs[kCVPixelBufferPixelFormatTypeKey as String]
+                pixelFormat = (fmtValue as? [OSType])?.first ??
+                              (fmtValue as? OSType) ??
+                              pixelFormat
+            }
+            var poolOut: CVPixelBufferPool?
+            let poolStatus = CVPixelBufferPoolCreate(nil, nil, config.destinationPixelBufferAttributes as CFDictionary, &poolOut)
+            guard poolStatus == kCVReturnSuccess, let pool = poolOut else {
+                throw InterpolationError.badConfiguration("Could not create a destination pixel buffer pool.")
+            }
+            frcPool = pool
         }
+        defer { frcProcessor?.endSession() }
 
         // MARK: Output location
         if FileManager.default.fileExists(atPath: output.path) {
@@ -204,8 +297,8 @@ public final class Interpolator {
 
             var videoSettings: [String: Any] = [
                 AVVideoCodecKey: options.codec.avCodec,
-                AVVideoWidthKey: width,
-                AVVideoHeightKey: height
+                AVVideoWidthKey: outputWidth,
+                AVVideoHeightKey: outputHeight
             ]
             if options.codec.acceptsQuality {
                 videoSettings[AVVideoCompressionPropertiesKey] = [AVVideoQualityKey: options.quality]
@@ -272,8 +365,7 @@ public final class Interpolator {
             }
 
             // MARK: Video + audio
-            let mult = max(2, options.multiplier)
-            let phases: [Double] = (1..<mult).map { Double($0) / Double(mult) }
+            let phases: [Double] = doFRC ? (1..<mult).map { Double($0) / Double(mult) } : []
             var previous: (buffer: CVPixelBuffer, seconds: Double)?
             var sourceFrames = 0
             let expectedSource = max(1, analysis.estimatedFrames)
@@ -315,14 +407,21 @@ public final class Interpolator {
                 let seconds = max(0, CMSampleBufferGetPresentationTimeStamp(sb).seconds - offset)
                 sourceFrames += 1
 
-                if let prev = previous {
+                // Stage 1: super resolution turns the source frame into a bigger one.
+                var frameBuffer = current
+                if let upscaleFrame {
+                    frameBuffer = try await upscaleFrame(frameBuffer, gridTime(seconds))
+                }
+
+                // Stage 2: frame-rate conversion (or just emit the frame).
+                if let prev = previous, doFRC, let oc = frcProcessor, let opool = frcPool {
                     try append(prev.buffer, at: prev.seconds)
 
                     let delta = max(0, seconds - prev.seconds)
                     var destFrames: [VTFrameProcessorFrame] = []
                     for phase in phases {
                         var pb: CVPixelBuffer?
-                        let status = CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb)
+                        let status = CVPixelBufferPoolCreatePixelBuffer(nil, opool, &pb)
                         guard status == kCVReturnSuccess, let pb,
                               let f = VTFrameProcessorFrame(buffer: pb,
                                                             presentationTimeStamp: gridTime(prev.seconds + delta * phase)) else {
@@ -332,7 +431,7 @@ public final class Interpolator {
                     }
 
                     guard let srcFrame = VTFrameProcessorFrame(buffer: prev.buffer, presentationTimeStamp: gridTime(prev.seconds)),
-                          let nextFrame = VTFrameProcessorFrame(buffer: current, presentationTimeStamp: gridTime(seconds)) else {
+                          let nextFrame = VTFrameProcessorFrame(buffer: frameBuffer, presentationTimeStamp: gridTime(seconds)) else {
                         throw InterpolationError.badConfiguration("Could not describe a source frame.")
                     }
 
@@ -347,13 +446,16 @@ public final class Interpolator {
                         throw InterpolationError.badConfiguration("Could not build conversion parameters.")
                     }
 
-                    try await processor.process(parameters: params)
+                    try await oc.process(parameters: params)
 
                     for (i, f) in destFrames.enumerated() {
                         try append(f.buffer, at: prev.seconds + delta * phases[i])
                     }
+                } else if let prev = previous {
+                    try append(prev.buffer, at: prev.seconds)
                 }
-                previous = (current, seconds)
+
+                previous = (frameBuffer, seconds)
                 progress(min(1, Double(sourceFrames) / Double(expectedSource)))
                 pendingVideo = vOut.copyNextSampleBuffer()
             }

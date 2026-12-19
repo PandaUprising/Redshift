@@ -46,6 +46,8 @@ public struct ValidationIssue {
 public enum SourceProbe {
 
     static let maxSupportedDimension = 7680   // measured: 7680x4320 accepted, 10000x10000 rejected
+    public static let maxUpscaleWidth = 1920  // VideoToolbox Super Resolution input limit (video)
+    public static let maxUpscaleHeight = 1080
     static let writerGrid = 600               // AVAssetWriter quantises timestamps to 1/600 s
 
     public static func analyse(_ url: URL) async throws -> SourceAnalysis {
@@ -77,7 +79,10 @@ public enum SourceProbe {
     }
 
     /// Blockers stop the job; warnings are shown but do not.
-    public static func validate(_ a: SourceAnalysis, multiplier: Int, codec: OutputCodec) -> [ValidationIssue] {
+    /// `upscaleFactor` of 1 means no upscaling. A multiplier of 1 is allowed only
+    /// when upscaling is on (upscale-only runs).
+    public static func validate(_ a: SourceAnalysis, multiplier: Int, codec: OutputCodec,
+                                upscaleFactor: Int = 1) -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
 
         if a.duration <= 0 {
@@ -93,22 +98,52 @@ public enum SourceProbe {
             issues.append(.init(severity: .blocker,
                                 message: "Frame size \(a.width)×\(a.height) exceeds the processor's limit of \(maxSupportedDimension) pixels on either axis."))
         }
-        if !InterpolationOptions.multiplierRange.contains(multiplier) {
+
+        let upscaling = upscaleFactor > 1
+        if upscaling {
+            if !UpscaleSupport.isSupported {
+                issues.append(.init(severity: .blocker,
+                                    message: "Super Resolution upscaling isn't supported on this Mac."))
+            } else if !UpscaleSupport.availableScaleFactors.contains(upscaleFactor) {
+                issues.append(.init(severity: .blocker,
+                                    message: "\(upscaleFactor)× upscaling isn't supported on this Mac."))
+            }
+            if a.width > maxUpscaleWidth || a.height > maxUpscaleHeight {
+                issues.append(.init(severity: .blocker,
+                                    message: "Upscaling works on clips up to \(maxUpscaleWidth) × \(maxUpscaleHeight); this clip is \(a.width) × \(a.height)."))
+            } else {
+                let outW = a.width * upscaleFactor, outH = a.height * upscaleFactor
+                if outW > maxSupportedDimension || outH > maxSupportedDimension {
+                    issues.append(.init(severity: .blocker,
+                                        message: "Upscaled size \(outW) × \(outH) exceeds the limit of \(maxSupportedDimension) pixels on either axis."))
+                }
+                issues.append(.init(severity: .warning,
+                                    message: "Upscaling with the ML model takes longer than interpolation alone."))
+            }
+        }
+
+        let multiplierOK = (multiplier == 1 && upscaling) || InterpolationOptions.multiplierRange.contains(multiplier)
+        if !multiplierOK {
             issues.append(.init(severity: .blocker,
                                 message: "Speed-up factor \(multiplier)× is outside the supported range \(InterpolationOptions.multiplierRange.lowerBound)×–\(InterpolationOptions.multiplierRange.upperBound)×."))
         }
-        if codec == .proRes422 && a.width * a.height > 3840 * 2160 {
-            issues.append(.init(severity: .warning, message: "ProRes 422 at \(a.width)×\(a.height) produces very large files."))
+
+        let outW = a.width * (upscaling ? upscaleFactor : 1)
+        let outH = a.height * (upscaling ? upscaleFactor : 1)
+        if codec == .proRes422 && outW * outH > 3840 * 2160 {
+            issues.append(.init(severity: .warning, message: "ProRes 422 at \(outW)×\(outH) produces very large files."))
         }
 
-        let out = a.fps * Double(multiplier)
-        if out > 120 {
-            issues.append(.init(severity: .warning, message: "Output will be \(Int(out.rounded())) fps — most players and editors cap at 60 fps."))
-        }
-        let ticksPerFrame = Double(writerGrid) / out
-        if abs(ticksPerFrame - ticksPerFrame.rounded()) > 0.001 {
-            issues.append(.init(severity: .warning,
-                                message: "\(Int(out.rounded())) fps does not divide evenly into the file's 600-tick timeline, so frame spacing will be uneven by up to 1.7 ms."))
+        if multiplier > 1 {
+            let out = a.fps * Double(multiplier)
+            if out > 120 {
+                issues.append(.init(severity: .warning, message: "Output will be \(Int(out.rounded())) fps — most players and editors cap at 60 fps."))
+            }
+            let ticksPerFrame = Double(writerGrid) / out
+            if abs(ticksPerFrame - ticksPerFrame.rounded()) > 0.001 {
+                issues.append(.init(severity: .warning,
+                                    message: "\(Int(out.rounded())) fps does not divide evenly into the file's 600-tick timeline, so frame spacing will be uneven by up to 1.7 ms."))
+            }
         }
         if a.duration > 1800 {
             issues.append(.init(severity: .warning, message: "This clip is \(Int(a.duration / 60)) minutes long; expect a long run and a large output."))
