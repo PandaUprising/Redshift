@@ -323,21 +323,6 @@ public final class Interpolator {
             guard writer.startWriting() else { throw InterpolationError.writerFailed(writer.error?.localizedDescription ?? "writer") }
             writer.startSession(atSourceTime: .zero)
 
-            // The writer's queue fills up; readiness comes back once it drains. Without
-            // a ceiling here a stalled writer would hang the job forever instead of
-            // reporting a failure.
-            func waitForSpace(on input: AVAssetWriterInput) throws {
-                var waited = 0.0
-                while !input.isReadyForMoreMediaData {
-                    if Task.isCancelled { throw InterpolationError.cancelled }
-                    Thread.sleep(forTimeInterval: 0.005)
-                    waited += 0.005
-                    if waited > 30 {
-                        throw InterpolationError.writerFailed("the writer stopped accepting frames after 30 s")
-                    }
-                }
-            }
-
             var lastTick: Int64 = -1
 
             /// Pure grid conversion - no side effects. Used for the frames handed to
@@ -356,8 +341,20 @@ public final class Interpolator {
                 return CMTimeMake(value: tick, timescale: grid)
             }
 
+            /// Appends a video frame. While the writer's video queue is full, audio
+            /// keeps flowing so the writer can interleave and drain. Without that a
+            /// full video queue would block forever waiting for audio that never comes.
             func append(_ buffer: CVPixelBuffer, at seconds: Double) throws {
-                try waitForSpace(on: vIn)
+                var waited = 0.0
+                while !vIn.isReadyForMoreMediaData {
+                    if Task.isCancelled { throw InterpolationError.cancelled }
+                    try pumpAudio()
+                    Thread.sleep(forTimeInterval: 0.005)
+                    waited += 0.005
+                    if waited > 30 {
+                        throw InterpolationError.writerFailed("the writer stopped accepting frames after 30 s")
+                    }
+                }
                 if !adaptor.append(buffer, withPresentationTime: stamp(seconds)) {
                     throw InterpolationError.appendFailed("the writer rejected a frame at \(seconds)s")
                 }
@@ -370,35 +367,39 @@ public final class Interpolator {
             var sourceFrames = 0
             let expectedSource = max(1, analysis.estimatedFrames)
 
-            // Read audio and video together, one sample of each per pass. AVAssetReader
-            // interleaves its outputs internally; finishing one track before the other
-            // can stall on long or complex files.
+            // Read audio and video together. Audio is pumped whenever its input is
+            // ready, including while video waits for space in the writer, so the
+            // writer can always interleave and drain both tracks.
             var pendingVideo: CMSampleBuffer? = vOut.copyNextSampleBuffer()
-            var pendingAudio: CMSampleBuffer? = aOut?.copyNextSampleBuffer()
-            var audioFinished = (aOut == nil)
+            var audioFinished = (aOut == nil || aIn == nil)
             var audioBroken = (aOut == nil || aIn == nil)
+
+            func pumpAudio() throws {
+                guard let aOut, let aIn, !audioFinished, !audioBroken else { return }
+                while aIn.isReadyForMoreMediaData {
+                    guard let sb = aOut.copyNextSampleBuffer() else {
+                        audioFinished = true
+                        return
+                    }
+                    if aIn.append(sb) {
+                        report.audioSamples += 1
+                    } else {
+                        report.warnings.append("Audio track could not be written; it was skipped.")
+                        audioBroken = true
+                        return
+                    }
+                }
+            }
 
             while pendingVideo != nil || !audioFinished {
                 if Task.isCancelled { throw InterpolationError.cancelled }
+                try pumpAudio()
 
-                if let sb = pendingAudio {
-                    pendingAudio = nil
-                    if let aIn, !audioBroken {
-                        try waitForSpace(on: aIn)
-                        if aIn.append(sb) {
-                            report.audioSamples += 1
-                        } else {
-                            report.warnings.append("Audio track could not be written; it was skipped.")
-                            audioBroken = true
-                        }
-                    }
-                } else if !audioFinished && !audioBroken {
-                    pendingAudio = aOut?.copyNextSampleBuffer()
-                    if pendingAudio == nil { audioFinished = true }
+                guard let sb = pendingVideo else {
+                    if audioFinished || audioBroken { break }
+                    Thread.sleep(forTimeInterval: 0.005)
                     continue
                 }
-
-                guard let sb = pendingVideo else { continue }
                 pendingVideo = nil
                 guard let current = CMSampleBufferGetImageBuffer(sb) else {
                     pendingVideo = vOut.copyNextSampleBuffer()
@@ -461,8 +462,21 @@ public final class Interpolator {
             }
 
             if let last = previous { try append(last.buffer, at: last.seconds) }
-
             vIn.markAsFinished()
+
+            // Drain any audio left after the last video frame. Video is marked
+            // finished first so the writer no longer waits for it.
+            var audioWait = 0.0
+            while !audioFinished && !audioBroken {
+                if Task.isCancelled { throw InterpolationError.cancelled }
+                try pumpAudio()
+                if audioFinished || audioBroken { break }
+                Thread.sleep(forTimeInterval: 0.005)
+                audioWait += 0.005
+                if audioWait > 30 {
+                    throw InterpolationError.writerFailed("the writer stopped accepting audio after 30 s")
+                }
+            }
             aIn?.markAsFinished()
             report.sourceFrames = sourceFrames
             report.expectedFrames = sourceFrames + (mult - 1) * max(0, sourceFrames - 1)
