@@ -46,8 +46,6 @@ public struct ValidationIssue {
 public enum SourceProbe {
 
     static let maxSupportedDimension = 7680   // measured: 7680x4320 accepted, 10000x10000 rejected
-    public static let maxUpscaleWidth = 1920  // VideoToolbox Super Resolution input limit (video)
-    public static let maxUpscaleHeight = 1080
     static let writerGrid = 600               // AVAssetWriter quantises timestamps to 1/600 s
 
     public static func analyse(_ url: URL) async throws -> SourceAnalysis {
@@ -79,10 +77,9 @@ public enum SourceProbe {
     }
 
     /// Blockers stop the job; warnings are shown but do not.
-    /// `upscaleFactor` of 1 means no upscaling. A multiplier of 1 is allowed only
-    /// when upscaling is on (upscale-only runs).
+    /// A multiplier of 1 is allowed only for time-lapse (which drops frames).
     public static func validate(_ a: SourceAnalysis, multiplier: Int, codec: OutputCodec,
-                                upscaleFactor: Int = 1, speed: Double = 1.0,
+                                speed: Double = 1.0,
                                 motionBlur: Bool = false) -> [ValidationIssue] {
         var issues: [ValidationIssue] = []
 
@@ -100,29 +97,6 @@ public enum SourceProbe {
                                 message: "Frame size \(a.width)×\(a.height) exceeds the processor's limit of \(maxSupportedDimension) pixels on either axis."))
         }
 
-        let upscaling = upscaleFactor > 1
-        if upscaling {
-            if !UpscaleSupport.isSupported {
-                issues.append(.init(severity: .blocker,
-                                    message: "Super Resolution upscaling isn't supported on this Mac."))
-            } else if UpscaleSupport.firstPassFactor(scaleFactor: upscaleFactor) == nil {
-                issues.append(.init(severity: .blocker,
-                                    message: "\(upscaleFactor)× upscaling isn't supported on this Mac."))
-            }
-            if !UpscaleSupport.fits(width: a.width, height: a.height) {
-                issues.append(.init(severity: .blocker,
-                                    message: "Upscaling works on clips up to 1080p, landscape (1920 × 1080) or portrait (1080 × 1920); this clip is \(a.width) × \(a.height)."))
-            } else {
-                let outW = a.width * upscaleFactor, outH = a.height * upscaleFactor
-                if outW > maxSupportedDimension || outH > maxSupportedDimension {
-                    issues.append(.init(severity: .blocker,
-                                        message: "Upscaled size \(outW) × \(outH) exceeds the limit of \(maxSupportedDimension) pixels on either axis."))
-                }
-                issues.append(.init(severity: .warning,
-                                    message: "Upscaling with the ML model takes longer than interpolation alone."))
-            }
-        }
-
         let speedOK = InterpolationOptions.speeds.contains { abs($0 - speed) < 0.0001 }
         if !speedOK {
             issues.append(.init(severity: .blocker,
@@ -132,9 +106,7 @@ public enum SourceProbe {
         let timeLapse = speed > 1.0001
         let slowMotion = speed < 0.9999
         let engineMultiplier = timeLapse ? 1 : multiplier
-        let multiplierOK = timeLapse
-            || (multiplier == 1 && upscaling)
-            || InterpolationOptions.multiplierRange.contains(multiplier)
+        let multiplierOK = timeLapse || InterpolationOptions.multiplierRange.contains(multiplier)
         if !multiplierOK {
             issues.append(.init(severity: .blocker,
                                 message: "Speed-up factor \(multiplier)× is outside the supported range \(InterpolationOptions.multiplierRange.lowerBound)×–\(InterpolationOptions.multiplierRange.upperBound)×."))
@@ -152,8 +124,8 @@ public enum SourceProbe {
                                 message: timeLapse ? "Time-lapse drops frames and skips audio." : "Slow motion skips audio."))
         }
 
-        let outW = a.width * (upscaling ? upscaleFactor : 1)
-        let outH = a.height * (upscaling ? upscaleFactor : 1)
+        let outW = a.width
+        let outH = a.height
         if codec == .proRes422 && outW * outH > 3840 * 2160 {
             issues.append(.init(severity: .warning, message: "ProRes 422 at \(outW)×\(outH) produces very large files."))
         }
@@ -192,9 +164,8 @@ public enum SourceProbe {
 
 // MARK: - Output check
 
-/// Looks at decoded output frames for the failure Both mode showed: garbled
-/// green frames and blank black frames. Used after a run to warn the user, and
-/// by the tests.
+/// Looks at decoded output frames for garbled green frames and blank black
+/// frames. Used after a run to warn the user.
 public enum OutputCheck {
     public struct FrameStat {
         public var index: Int

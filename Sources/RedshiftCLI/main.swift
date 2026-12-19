@@ -26,7 +26,6 @@ struct Args {
     var prioritizeQuality = true
     var overwrite = false
     var listOnly = false
-    var upscale = 1
     var fps: Double?
     var speed = 1.0
     var motionBlur = false
@@ -47,15 +46,12 @@ func usage() -> Never {
       --input <file>        repeatable; processes each file in turn
       --output <file>       default: <input>-<suffix>.mov (.mp4 for h264)
       --multiplier <N>      2, 4 or 8 (anything from 2 to 8 works); default 2.
-                             Use 1 with --upscale for upscale-only runs.
       --fps <rate>          target output frame rate (for example 60 or 120)
       --speed <value>       0.5 or 0.25 for slow motion (needs interpolation);
                              2, 4 or 8 for time-lapse (drops frames, skips audio);
                              default 1
       --motion-blur         add motion blur to the output frames (macOS 26 SDK+)
       --blur-strength <N>   motion blur strength from 1 to 100; default 50
-      --upscale <N>         Super Resolution scale factor (macOS 26+, needs the model).
-                             Can be combined with --multiplier for both.
       --codec <hevc|h264|prores422>  default hevc
       --quality <0.4-1.0>  default 0.85 (HEVC/H.264 only)
       --fast                prioritise speed over quality
@@ -93,7 +89,7 @@ while i < raw.count {
     case "--output", "-o": args.output = next()
     case "--multiplier", "-m":
         guard let m = Int(next()), m >= 1, m <= InterpolationOptions.multiplierRange.upperBound else {
-            die("\(token) must be an integer from \(InterpolationOptions.multiplierRange.lowerBound) to \(InterpolationOptions.multiplierRange.upperBound) (1 only with --upscale or --speed above 1)")
+            die("\(token) must be an integer from \(InterpolationOptions.multiplierRange.lowerBound) to \(InterpolationOptions.multiplierRange.upperBound) (1 only with --speed above 1)")
         }
         args.multiplier = m
     case "--fps":
@@ -108,11 +104,6 @@ while i < raw.count {
     case "--blur-strength":
         guard let b = Int(next()), b >= 1, b <= 100 else { die("\(token) must be an integer from 1 to 100") }
         args.blurStrength = b
-    case "--upscale", "-u":
-        guard let u = Int(next()), u >= 2, u <= 8 else {
-            die("\(token) must be an integer from 2 to 8")
-        }
-        args.upscale = u
     case "--codec", "-c":
         let v = next().lowercased()
         if v == "prores422" || v == "prores" { args.codec = .proRes422 }
@@ -192,7 +183,7 @@ for path in args.inputs {
     let engineMultiplier = timeLapse ? 1 : multiplier
 
     let issues = SourceProbe.validate(analysis, multiplier: engineMultiplier, codec: args.codec,
-                                      upscaleFactor: args.upscale, speed: speed,
+                                      speed: speed,
                                       motionBlur: args.motionBlur)
 
     print("\(analysis.name)  \(analysis.summary)  \(analysis.estimatedFrames) frames\(analysis.hasAudio ? "" : "  (no audio)")")
@@ -209,10 +200,9 @@ for path in args.inputs {
         continue
     }
 
-    // Same naming rule as the GUI: <stem>-<up2x?><fps|2x|slow0.5x|lapse2x>.<ext>.
+    // Same naming rule as the GUI: <stem>-<fps|2x|slow0.5x|lapse2x>.<ext>.
     let stem = inputURL.deletingPathExtension().lastPathComponent
     var parts: [String] = []
-    if args.upscale > 1 { parts.append("up\(args.upscale)x") }
     if timeLapse {
         parts.append("lapse\(Int(speed.rounded()))x")
     } else if slowMotion {
@@ -232,8 +222,8 @@ for path in args.inputs {
     let stride = timeLapse ? max(1.0, speed.rounded()) : 1.0
     let outFrames = Double(analysis.estimatedFrames) * Double(engineMultiplier) / stride
     let estFPS = analysis.duration > 0 ? outFrames / analysis.duration : 0
-    let outW = analysis.displayWidth * args.upscale
-    let outH = analysis.displayHeight * args.upscale
+    let outW = analysis.displayWidth
+    let outH = analysis.displayHeight
     let estimate = OutputSizeEstimate.estimateBytes(
         width: outW, height: outH, fps: estFPS, duration: analysis.duration,
         codec: args.codec, quality: args.quality, hasAudio: analysis.hasAudio,
@@ -247,7 +237,6 @@ for path in args.inputs {
                                        codec: args.codec,
                                        quality: args.quality,
                                        overwrite: args.overwrite,
-                                       upscaleFactor: args.upscale,
                                        motionBlur: args.motionBlur,
                                        motionBlurStrength: args.blurStrength,
                                        speed: speed)

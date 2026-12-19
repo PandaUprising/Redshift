@@ -4,7 +4,7 @@
 
 # Redshift
 
-**Frame-rate interpolation and ML upscaling for macOS, straight from the video chip.**
+**Frame-rate interpolation for macOS, straight from the video chip.**
 
 [![Build](https://github.com/PandaUprising/Redshift/actions/workflows/build.yml/badge.svg)](https://github.com/PandaUprising/Redshift/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/PandaUprising/Redshift?display_name=tag)](https://github.com/PandaUprising/Redshift/releases)
@@ -12,19 +12,15 @@
 ![macOS 15.4+](https://img.shields.io/badge/macOS-15.4%2B-000000?logo=apple)
 ![Apple Silicon](https://img.shields.io/badge/arch-arm64-3b6f9f)
 ![Swift 6](https://img.shields.io/badge/Swift-6-f05732?logo=swift&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-35-4b8b74)
+![Tests](https://img.shields.io/badge/tests-29-4b8b74)
 [![Licence](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 
 </div>
 
-Redshift makes a clip smoother, sharper, or both:
+Redshift makes a clip smoother:
 
-- **Smooth** — frame interpolation to 2×, 4× or 8× from the presets, or any
-  factor from 2 to 8.
-- **Sharpen** — ML Super Resolution upscaling for clips up to 1080p, landscape
-  (1920 × 1080) or portrait (1080 × 1920), at 2× or 4× (macOS 26+ and a one-time
-  Apple model download).
-- **Both** — upscale first, then interpolate.
+- **Frame interpolation** — 2×, 4× or 8× from the presets, or any factor from
+  2 to 8.
 
 On top of that:
 
@@ -35,14 +31,13 @@ On top of that:
 - **Speed** — slow motion at 0.5× or 0.25× (interpolated), or time-lapse at
   2×, 4× or 8× (drops frames).
 - **Batch queue** — drop several clips, set one recipe, run them in order.
-- **Presets** — save and recall mode, factor, codec, motion blur and speed.
+- **Presets** — save and recall factor, codec, motion blur and speed.
 - **Audio copy** — the audio track is copied as-is when the speed is 1×, with
   no re-encode.
 
 It uses Apple's VideoToolbox `VTFrameProcessor` pipeline, the same technology
 behind Final Cut Pro's frame interpolation. Everything runs on the silicon.
-Interpolation needs no download and no network. Super Resolution downloads its
-model once from Apple, with your permission.
+Interpolation needs no download and no network.
 
 One engine, two front ends — a SwiftUI app and a CLI for batch jobs.
 
@@ -87,42 +82,30 @@ double-clickable `Redshift.app` bundle.
 
 ## The app
 
-Drop one or more clips on the window, pick a mode, and press **Interpolate**.
+Drop one or more clips on the window, pick a factor, and press **Interpolate**.
 The output keeps the source codec and container by default, at high quality.
 The queue runs clip by clip, with a notification and Dock badge progress when
 a run ends.
-
-### Modes
-
-| Mode | What it does |
-|---|---|
-| **Smooth** | Frame interpolation only, at the factor you pick |
-| **Sharpen** | ML upscale only, 2× or 4× (up to 1080p, landscape or portrait; macOS 26+) |
-| **Both** | Upscale first, then interpolate the bigger frames |
 
 The window has two parts:
 
 ### Sidebar
 
 - **This Mac** — a short checklist of what the machine supports: frame
-  interpolation, Super Resolution (with the offered factors), motion blur, and
-  the always-on features, with the macOS version. Unsupported items have a note
-  on what is needed.
+  interpolation, motion blur, and the always-on features, with the macOS
+  version. Unsupported items have a note on what is needed.
 - **Clips** — the queue. Each row has a thumbnail, name, status and progress,
   with a remove button. Click a row to select it; drop more files or use **+**
   to add. Chips under the list show the selected clip's resolution, frame rate,
   duration, codec and audio. Finished clips can be cleared in one click.
 - **Presets** — a menu to apply, delete or save the current recipe. Presets are
   stored locally and survive restarts.
-- **Mode** — Smooth, Sharpen or Both.
 - **Interpolation** — a speed menu, then either factor tiles (2×, 4×, 8× plus a
   custom stepper) or a **60 fps / 120 fps** target that picks the closest
   factor. A live line shows the output frame rate, or the new duration for slow
-  motion. Hidden in Sharpen.
+  motion.
 - **Motion Blur** — a switch and a strength slider. Disabled with a note when
   the Mac does not support the motion blur processor.
-- **Super Resolution** — scale tiles, the new output size, and the model card.
-  If the model is missing, a **Download model** button shows its progress.
 - **Output** — follows the source file by default (HEVC, H.264 or ProRes), with
   a menu if you want a different codec. Below it, a rough output size estimate
   and a note that audio is copied without re-encode. Warnings show under it.
@@ -130,7 +113,7 @@ The window has two parts:
   switch. Use **Choose…** to pick another folder.
 - **Result** — after a run, the frame counts, output fps, duration, speed,
   motion blur, audio status, time taken, file size, any warnings, a
-  "Pipeline details" section (pixel formats and conversions), and buttons
+  "Pipeline details" section (pixel formats and a pixel sample), and buttons
   for **Save a copy…** and **Show in Finder**.
 - **Interpolate** — fixed at the bottom, with a progress bar and **Cancel**
   while a run is going.
@@ -178,20 +161,19 @@ swift build -c release
 | Option | Meaning |
 |---|---|
 | `--input <file>` | Repeatable. Bare paths also work: `redshift-cli clip.mp4` |
-| `--output <file>` | Defaults to `<input>-<suffix>.mov` (or `.mp4` for H.264), where suffix is e.g. `2x`, `60fps`, `up2x-2x`, `slow0.5x` or `lapse2x` |
-| `--multiplier <N>` | Speed-up factor, 2–8. Presets are 2×, 4× and 8×. Default `2`. Use `1` with `--upscale` for upscale only |
+| `--output <file>` | Defaults to `<input>-<suffix>.mov` (or `.mp4` for H.264), where suffix is e.g. `2x`, `60fps`, `slow0.5x` or `lapse2x` |
+| `--multiplier <N>` | Speed-up factor, 2–8. Presets are 2×, 4× and 8×. Default `2` |
 | `--fps <rate>` | Target output frame rate (for example `60` or `120`); overrides `--multiplier` with the closest factor |
 | `--speed <value>` | `0.5` or `0.25` for slow motion (needs interpolation); `2`, `4` or `8` for time-lapse (drops frames, ignores `--multiplier`); default `1` |
 | `--motion-blur` | Add motion blur to the output frames (macOS 26 SDK+; fails cleanly on Macs that lack support) |
 | `--blur-strength <N>` | Motion blur strength from 1 to 100. Default `50` |
-| `--upscale <N>` | Super Resolution scale factor (macOS 26+, model must already be downloaded) |
 | `--codec <hevc\|h264\|prores422>` | Default `hevc` |
 | `--quality <0.4–1.0>` | HEVC/H.264 only. Default `0.85` |
 | `--fast` | Trade quality for speed |
 | `--overwrite` | Replace an existing output; without it the CLI refuses |
 | `--list` | Print the analysis and exit, without doing work |
-| `--capabilities` | Print what this Mac supports (interpolation, Super Resolution, motion blur) and exit |
-| `--debug` | Print pipeline details after a run: pixel formats, conversion target, how many frames were converted and a pixel sample from each stage |
+| `--capabilities` | Print what this Mac supports (interpolation, motion blur) and exit |
+| `--debug` | Print pipeline details after a run: pixel formats and a pixel sample from each stage |
 | `--version` | Print the version and exit |
 
 Exit codes: `0` when every file succeeded, `1` when a job failed, `2` for bad
@@ -209,12 +191,6 @@ arguments.
    which emits `multiplier − 1` interpolated frames between each pair of
    source frames. Time-lapse keeps every Nth source frame instead and skips
    interpolation; slow motion stretches the output timestamps.
-      Super Resolution and frame-rate conversion each need frames in their own
-   buffer layout (stride, padding, IOSurface backing). Every reader frame is
-   copied with a `VTPixelTransferSession` into the upscaler's source pool
-   before the model reads it, and each upscaled frame is copied into the
-   frame-rate converter's source pool first. A frame in the wrong layout can
-   make a model return empty or invalid (`NaN`) pixels.
 3. **Blur (optional)** — when motion blur is on, the output frames pass through
    `VTMotionBlurConfiguration` with one frame of look-ahead and look-behind.
 4. **Write** — the output frames plus the original audio track are muxed out
@@ -233,7 +209,7 @@ prints each step.
 swift test
 ```
 
-Thirty-five tests, in two layers:
+Twenty-nine tests, in two layers:
 
 1. **Pure logic** — validation rules, codec settings, frame-count maths,
    target frame rate choices, speed and motion blur validation, size-estimate
@@ -242,11 +218,9 @@ Thirty-five tests, in two layers:
 2. **End-to-end** — drives the real VideoToolbox pipeline against tiny clips in
    `Tests/Fixtures/`, checking exact frame counts at every factor, strictly
    increasing timestamps, audio surviving the round trip and being copied
-   without re-encode, time-lapse frame dropping, slow-motion duration, a
-   combined upscale + interpolate run that checks the frames are not garbled
-   green/black, the overwrite guard, and cancellation. The Super Resolution and motion blur
-   end-to-end tests run only when the Mac supports them (and, for upscaling,
-   when the model is already downloaded); they never download anything.
+   without re-encode, time-lapse frame dropping, slow-motion duration,
+   the overwrite guard, and cancellation. The motion blur end-to-end test runs
+   only when the Mac supports it; it never downloads anything.
 
 The fixture clips are generated instead of committed: CI runs the generator
 before `swift test`, and you can regenerate them yourself with
@@ -261,8 +235,7 @@ the end-to-end tests skip instead of failing.
 ```
 Sources/RedshiftCore/     the engine
   SourceProbe.swift        analysis + validation
-  Interpolator.swift       the VideoToolbox pipeline (upscale, blur, interpolate, speed)
-  Upscaler.swift           Super Resolution support and model download
+  Interpolator.swift       the VideoToolbox pipeline (blur, interpolate, speed)
   Features.swift           target-fps plan, size estimate, motion blur stage, version check
 Sources/Redshift/         the SwiftUI app
   App.swift                window, toolbar, menus, drops
@@ -361,13 +334,6 @@ allowed but warned about, since most players and editors cap at 60 fps.
 - Slow motion and time-lapse skip audio. Only normal speed copies audio.
 - The update check needs network access to the GitHub API and the repository
   named `Redshift`; it fails silently when offline.
-- Super Resolution needs macOS 26 or later, Apple Silicon, clips up to 1080p
-  (landscape 1920 × 1080, or portrait 1080 × 1920 which is rotated during
-  upscaling), and a one-time model download. The CLI fails with a clear
-  message if the model is missing; download it in the app first.
-- Both 2× and 4× are always offered. If the Mac's hardware only supports one
-  of them natively, the other is made with a second pass or a high-quality
-  resize, which takes a little longer.
 - Not signed with a developer certificate, so Gatekeeper will complain if you
   share the built app.
 - Liquid Glass surfaces need macOS 26 or later. On older macOS versions the app

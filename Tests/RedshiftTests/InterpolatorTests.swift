@@ -158,51 +158,10 @@ final class InterpolatorTests: XCTestCase {
                       "60 fps at 4x should warn about the 240 fps output")
     }
 
-    func testMultiplierOneIsOnlyAllowedWithUpscaling() {
+    func testMultiplierOneIsRejected() {
         let plain = SourceProbe.validate(analysis(fps: 30), multiplier: 1, codec: .hevc)
         XCTAssertTrue(plain.contains { $0.severity == .blocker && $0.message.contains("Speed-up factor") },
-                      "1x should be rejected without upscaling")
-
-        let withUpscale = SourceProbe.validate(analysis(fps: 30), multiplier: 1, codec: .hevc, upscaleFactor: 2)
-        XCTAssertFalse(withUpscale.contains { $0.message.contains("Speed-up factor") },
-                       "1x should be allowed with upscaling")
-    }
-
-    func testUpscaleInputLimitIsEnforced() {
-        let big = SourceProbe.validate(analysis(fps: 30, width: 3840, height: 2160), multiplier: 2, codec: .hevc, upscaleFactor: 2)
-        XCTAssertTrue(big.contains { $0.severity == .blocker && $0.message.contains("Upscaling works on clips up to") },
-                      "4K input should be blocked when upscaling")
-
-        let ok = SourceProbe.validate(analysis(fps: 30, width: 1920, height: 1080), multiplier: 2, codec: .hevc, upscaleFactor: 2)
-        XCTAssertFalse(ok.contains { $0.message.contains("Upscaling works on clips up to") },
-                       "1080p input is inside the upscale limit")
-    }
-
-    func testUpscaleWarnsAboutTime() {
-        let issues = SourceProbe.validate(analysis(fps: 30, width: 1280, height: 720), multiplier: 2, codec: .hevc, upscaleFactor: 2)
-        XCTAssertTrue(issues.contains { $0.severity == .warning && $0.message.contains("takes longer") },
-                      "upscaling should warn that it takes longer")
-    }
-
-    func testPortraitUpscaleDimensions() {
-        let portrait = SourceProbe.validate(analysis(fps: 30, width: 1080, height: 1920), multiplier: 2, codec: .hevc, upscaleFactor: 2)
-        XCTAssertFalse(portrait.contains { $0.message.contains("Upscaling works on clips up to") },
-                       "portrait 1080 × 1920 should be accepted")
-
-        let tooBig = SourceProbe.validate(analysis(fps: 30, width: 1440, height: 2560), multiplier: 2, codec: .hevc, upscaleFactor: 2)
-        XCTAssertTrue(tooBig.contains { $0.severity == .blocker && $0.message.contains("Upscaling works on clips up to") },
-                      "a portrait clip over 1080p should be blocked")
-    }
-
-    func testUpscaleSupportMatchesMachine() {
-        if UpscaleSupport.isSupported {
-            XCTAssertFalse(UpscaleSupport.availableScaleFactors.isEmpty,
-                           "a supported Mac should report at least one scale factor")
-        } else {
-            let issues = SourceProbe.validate(analysis(fps: 30), multiplier: 2, codec: .hevc, upscaleFactor: 2)
-            XCTAssertTrue(issues.contains { $0.severity == .blocker && $0.message.contains("isn't supported") },
-                          "an unsupported Mac should block upscaling")
-        }
+                      "1x should be rejected without a speed change")
     }
 
     func testCodecNames() {
@@ -356,30 +315,6 @@ final class InterpolatorTests: XCTestCase {
         }
     }
 
-    func testUpscaleOnlyProducesBiggerFrames() async throws {
-        try await skipIfUnsupported()
-        guard UpscaleSupport.isSupported, let scale = UpscaleSupport.availableScaleFactors.first else {
-            throw XCTSkip("this machine has no Super Resolution support")
-        }
-        let src = try fixture("clip_30_20.mov")
-        guard UpscaleSupport.modelState(width: 320, height: 240, scaleFactor: scale) == .ready else {
-            throw XCTSkip("Super Resolution model is not downloaded")
-        }
-        let out = tempDir.appendingPathComponent("upscaled-\(scale)x.mov")
-        try? FileManager.default.removeItem(at: out)
-        let r = try await Interpolator().run(input: src, output: out,
-                                             options: InterpolationOptions(multiplier: 1,
-                                                                           upscaleFactor: scale)) { _ in }
-        XCTAssertEqual(r.sourceFrames, 20)
-        XCTAssertEqual(r.outputFrames, 20, "upscale-only keeps the frame count")
-        XCTAssertEqual(r.generatedFrames, 0)
-        XCTAssertEqual(r.outputWidth, 320 * scale)
-        XCTAssertEqual(r.outputHeight, 240 * scale)
-        let a = try await SourceProbe.analyse(out)
-        XCTAssertEqual(a.width, 320 * scale)
-        XCTAssertEqual(a.height, 240 * scale)
-    }
-
     // MARK: New features - pure logic
 
     func testTargetFrameRatePicksClosestMultiplier() {
@@ -402,7 +337,7 @@ final class InterpolatorTests: XCTestCase {
         XCTAssertFalse(slow.contains { $0.severity == .blocker })
         XCTAssertTrue(slow.contains { $0.severity == .warning && $0.message.contains("skips audio") })
 
-        // Time-lapse ignores the multiplier, so 1 is fine without upscaling.
+        // Time-lapse ignores the multiplier, so 1 is fine.
         let lapse = SourceProbe.validate(analysis(fps: 30), multiplier: 1, codec: .hevc, speed: 2)
         XCTAssertFalse(lapse.contains { $0.severity == .blocker }, "time-lapse should work on its own")
         XCTAssertTrue(lapse.contains { $0.severity == .warning && $0.message.contains("Time-lapse") })
@@ -438,11 +373,9 @@ final class InterpolatorTests: XCTestCase {
 
     func testMachineCapabilitiesReflectSupport() {
         let caps = MachineCapabilities.current()
-        XCTAssertEqual(caps.items.count, 4)
+        XCTAssertEqual(caps.items.count, 3)
         let frc = caps.items.first { $0.title == "Frame interpolation" }
         XCTAssertEqual(frc?.available, VTFrameRateConversionConfiguration.isSupported)
-        let sr = caps.items.first { $0.title == "Super Resolution" }
-        XCTAssertEqual(sr?.available, UpscaleSupport.isSupported)
         let blur = caps.items.first { $0.title == "Motion blur" }
         XCTAssertEqual(blur?.available, MotionBlurSupport.isSupported)
         let always = caps.items.first { $0.title.hasPrefix("Queue") }
@@ -509,77 +442,6 @@ final class InterpolatorTests: XCTestCase {
         XCTAssertNotNil(outputFormat)
         XCTAssertEqual(CMFormatDescriptionGetMediaSubType(sourceFormat!),
                        CMFormatDescriptionGetMediaSubType(outputFormat!))
-    }
-
-    /// Samples the first decoded frame: the share of strongly-green pixels and
-    /// the brightness variance. A solid or garbled green/black frame has a high
-    /// green share and near-zero variance.
-    private func firstFrameStats(_ url: URL) throws -> (greenShare: Double, variance: Double) {
-        let asset = AVURLAsset(url: url)
-        guard let track = asset.tracks(withMediaType: .video).first else { return (1, 0) }
-        let reader = try AVAssetReader(asset: asset)
-        let out = AVAssetReaderTrackOutput(track: track,
-                                          outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
-        reader.add(out)
-        reader.startReading()
-        guard let sb = out.copyNextSampleBuffer(), let pb = CMSampleBufferGetImageBuffer(sb) else { return (1, 0) }
-        CVPixelBufferLockBaseAddress(pb, .readOnly)
-        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
-        let w = CVPixelBufferGetWidth(pb)
-        let h = CVPixelBufferGetHeight(pb)
-        let bytesPerRow = CVPixelBufferGetBytesPerRow(pb)
-        guard let raw = CVPixelBufferGetBaseAddress(pb) else { return (1, 0) }
-        let base = raw.assumingMemoryBound(to: UInt8.self)
-        var green = 0
-        var total = 0
-        var lums: [Double] = []
-        let stepX = max(1, w / 64)
-        let stepY = max(1, h / 64)
-        for y in stride(from: 0, to: h, by: stepY) {
-            for x in stride(from: 0, to: w, by: stepX) {
-                let p = base + y * bytesPerRow + x * 4
-                let b = Double(p[0]), g = Double(p[1]), r = Double(p[2])
-                total += 1
-                if g > 60 && g > r * 2.0 && g > b * 2.0 { green += 1 }
-                lums.append(0.114 * b + 0.587 * g + 0.299 * r)
-            }
-        }
-        let mean = lums.reduce(0, +) / Double(max(1, lums.count))
-        let variance = lums.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(max(1, lums.count))
-        return (total > 0 ? Double(green) / Double(total) : 1, variance)
-    }
-
-    func testUpscaleAndInterpolateProducesValidFrames() async throws {
-        try await skipIfUnsupported()
-        guard UpscaleSupport.isSupported, let scale = UpscaleSupport.availableScaleFactors.first else {
-            throw XCTSkip("this machine has no Super Resolution support")
-        }
-        let src = try fixture("clip_30_20.mov")
-        guard UpscaleSupport.modelState(width: 320, height: 240, scaleFactor: scale) == .ready else {
-            throw XCTSkip("Super Resolution model is not downloaded")
-        }
-        let out = tempDir.appendingPathComponent("both-\(scale)x.mov")
-        try? FileManager.default.removeItem(at: out)
-        let r = try await Interpolator().run(input: src, output: out,
-                                             options: InterpolationOptions(multiplier: 2,
-                                                                           upscaleFactor: scale)) { _ in }
-        let debug = r.debugLines.joined(separator: " | ")
-        XCTAssertEqual(r.sourceFrames, 20, debug)
-        XCTAssertEqual(r.outputFrames, 39, "upscale + interpolate should still produce 2× frames; \(debug)")
-        XCTAssertEqual(r.outputWidth, 320 * scale, debug)
-        XCTAssertEqual(r.outputHeight, 240 * scale, debug)
-        let a = try await SourceProbe.analyse(out)
-        XCTAssertEqual(a.width, 320 * scale, debug)
-        XCTAssertEqual(a.height, 240 * scale, debug)
-        let stats = try firstFrameStats(out)
-        XCTAssertLessThan(stats.greenShare, 0.6, "output looks like a garbled green frame; \(debug)")
-        XCTAssertGreaterThan(stats.variance, 20, "output frame is blank or black; \(debug)")
-        // Check every frame, including the interpolated ones.
-        let bad = try await OutputCheck.badFrames(url: out)
-        let badList = bad.map {
-            "frame \($0.index) green=\(String(format: "%.2f", $0.greenShare)) var=\(String(format: "%.1f", $0.variance)) mean=\(String(format: "%.1f", $0.mean))"
-        }.joined(separator: "; ")
-        XCTAssertTrue(bad.isEmpty, "frames look blank or garbled: \(badList); \(debug)")
     }
 
     func testMotionBlurKeepsFrameCount() async throws {

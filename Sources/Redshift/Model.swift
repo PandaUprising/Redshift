@@ -16,29 +16,6 @@ enum CompareMode: String, CaseIterable {
     var icon: String { self == .wipe ? "rectangle.split.2x1" : "rectangle.split.2x2" }
 }
 
-/// What the run does: smooth frames, sharpen resolution, or both.
-enum EnhanceMode: String, CaseIterable, Codable {
-    case smooth
-    case sharpen
-    case both
-
-    var title: String {
-        switch self {
-        case .smooth: return "Smooth"
-        case .sharpen: return "Sharpen"
-        case .both: return "Both"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .smooth: return "speedometer"
-        case .sharpen: return "wand.and.stars"
-        case .both: return "sparkles"
-        }
-    }
-}
-
 /// Playback speed choices shown in the sidebar.
 enum PlaybackSpeed: String, CaseIterable, Identifiable {
     case normal = "1"
@@ -86,14 +63,12 @@ struct QueueItem: Identifiable {
     var name: String { url.lastPathComponent }
 }
 
-/// A saved recipe: mode, factor, upscaling, codec, blur and speed.
+/// A saved recipe: factor, codec, blur and speed.
 struct RedshiftPreset: Codable, Identifiable, Equatable {
     var id = UUID()
     var name: String
-    var mode: EnhanceMode
     var multiplier: Int
     var targetFPS: Int?
-    var upscaleFactor: Int
     var codecOverride: OutputCodec?
     var motionBlur: Bool
     var motionBlurStrength: Int
@@ -135,11 +110,9 @@ final class Model: ObservableObject {
     @Published var issues: [ValidationIssue] = []
 
     // MARK: Settings
-    @Published var mode: EnhanceMode = .smooth
     @Published var multiplier = 2
     /// nil = use the factor tiles; 60 or 120 = aim for that output frame rate.
     @Published var targetFPS: Int?
-    @Published var upscaleFactor = 2
     @Published var overwrite = false
     @Published var outputDirectory: URL?
     @Published var outputName: String?
@@ -155,9 +128,6 @@ final class Model: ObservableObject {
     @Published var showingSavePreset = false
     @Published var newPresetName = ""
 
-    // MARK: Upscale model
-    @Published var upscaleState: UpscaleModelState = .unsupported
-
     // MARK: Players (created once per selected source/result, reused by the canvas)
     @Published var originalPlayer: AVPlayer?
     @Published var resultPlayer: AVPlayer?
@@ -171,11 +141,10 @@ final class Model: ObservableObject {
     @Published var updateAvailable: UpdateInfo?
     @Published var updateMessage: String?
 
-    /// What this Mac supports (interpolation, Super Resolution, motion blur).
+    /// What this Mac supports (interpolation and motion blur).
     let capabilities = MachineCapabilities.current()
 
     private var runTask: Task<Void, Never>?
-    private var modelDownload: AnyObject?
 
     // Security-scoped URLs keep access after the picker or drop closes.
     private var scopedInputs: [UUID: URL] = [:]
@@ -244,13 +213,9 @@ final class Model: ObservableObject {
 
     var effectiveSpeed: Double { speed.value }
 
-    /// Upscale factor actually sent to the engine (1 for smooth-only runs).
-    var effectiveUpscale: Int { mode == .smooth ? 1 : upscaleFactor }
-
-    /// Interpolation factor for one clip: target fps beats the tiles, time-lapse
-    /// and sharpen-only skip interpolation.
+    /// Interpolation factor for one clip: target fps beats the tiles,
+    /// and time-lapse skips interpolation.
     func resolvedMultiplier(for a: SourceAnalysis) -> Int {
-        if mode == .sharpen { return 1 }
         if speed.isTimeLapse { return 1 }
         if let t = targetFPS, let m = FrameRatePlan.multiplier(sourceFPS: a.fps, targetFPS: Double(t)) {
             return m
@@ -258,8 +223,8 @@ final class Model: ObservableObject {
         return multiplier
     }
 
-    var outputWidth: Int { (analysis?.displayWidth ?? 0) * effectiveUpscale }
-    var outputHeight: Int { (analysis?.displayHeight ?? 0) * effectiveUpscale }
+    var outputWidth: Int { analysis?.displayWidth ?? 0 }
+    var outputHeight: Int { analysis?.displayHeight ?? 0 }
 
     /// Output frame rate on the final timeline for one clip.
     func fpsOut(for a: SourceAnalysis) -> Int {
@@ -319,20 +284,15 @@ final class Model: ObservableObject {
         let stem = a.url.deletingPathExtension().lastPathComponent
         let s = effectiveSpeed
         var parts: [String] = []
-        if mode == .sharpen {
-            parts.append("up\(upscaleFactor)x")
+        if s > 1.0001 {
+            parts.append("lapse\(Int(s.rounded()))x")
+        } else if s < 0.9999 {
+            parts.append("slow\(speedLabel(s))x")
+        } else if let t = targetFPS,
+                  FrameRatePlan.multiplier(sourceFPS: a.fps, targetFPS: Double(t)) != nil {
+            parts.append("\(t)fps")
         } else {
-            if effectiveUpscale > 1 { parts.append("up\(upscaleFactor)x") }
-            if s > 1.0001 {
-                parts.append("lapse\(Int(s.rounded()))x")
-            } else if s < 0.9999 {
-                parts.append("slow\(speedLabel(s))x")
-            } else if let t = targetFPS,
-                      FrameRatePlan.multiplier(sourceFPS: a.fps, targetFPS: Double(t)) != nil {
-                parts.append("\(t)fps")
-            } else {
-                parts.append("\(multiplier)x")
-            }
+            parts.append("\(multiplier)x")
         }
         let name = base ?? ([stem] + parts).joined(separator: "-")
         return name.appending(".\(outputExtension(for: a))")
@@ -360,10 +320,10 @@ final class Model: ObservableObject {
         guard a.duration > 0 else { return 0 }
         let s = effectiveSpeed
         let stride = s > 1.0001 ? max(1.0, s.rounded()) : 1.0
-        let m = mode == .sharpen ? 1 : resolvedMultiplier(for: a)
+        let m = resolvedMultiplier(for: a)
         let frames = Double(a.estimatedFrames) * Double(m) / stride
-        let outW = a.displayWidth * effectiveUpscale
-        let outH = a.displayHeight * effectiveUpscale
+        let outW = a.displayWidth
+        let outH = a.displayHeight
         return OutputSizeEstimate.estimateBytes(
             width: outW, height: outH,
             fps: frames / a.duration, duration: a.duration,
@@ -378,7 +338,6 @@ final class Model: ObservableObject {
 
     var canRun: Bool {
         guard !running else { return false }
-        if mode != .smooth && upscaleState != .ready { return false }
         if let item = selectedItem, item.analysis != nil,
            item.status != .done && item.status != .analyzing {
             return !issues.contains(where: { $0.severity == .blocker })
@@ -552,15 +511,6 @@ final class Model: ObservableObject {
 
     // MARK: - Settings
 
-    func setMode(_ value: EnhanceMode) {
-        mode = value
-        if value == .sharpen {
-            speed = .normal
-            targetFPS = nil
-        }
-        refreshValidation()
-    }
-
     func setMultiplier(_ value: Int) {
         let clamped = min(max(value, InterpolationOptions.multiplierRange.lowerBound),
                           InterpolationOptions.multiplierRange.upperBound)
@@ -585,78 +535,18 @@ final class Model: ObservableObject {
         refreshValidation()
     }
 
-    func setUpscaleFactor(_ value: Int) {
-        upscaleFactor = value
-        refreshValidation()
-    }
-
     private func validation(for a: SourceAnalysis) -> [ValidationIssue] {
         SourceProbe.validate(a, multiplier: resolvedMultiplier(for: a), codec: codec(for: a),
-                             upscaleFactor: effectiveUpscale, speed: effectiveSpeed,
+                             speed: effectiveSpeed,
                              motionBlur: motionBlur)
     }
 
     func refreshValidation() {
-        refreshUpscaleState()
         guard let a = analysis else {
             issues = []
             return
         }
         issues = validation(for: a)
-    }
-
-    func refreshUpscaleState() {
-        guard mode != .smooth else {
-            if !running { upscaleState = .unsupported }
-            return
-        }
-        let factors = UpscaleSupport.offeredScaleFactors
-        if !factors.isEmpty && !factors.contains(upscaleFactor) {
-            upscaleFactor = factors.contains(2) ? 2 : factors[0]
-        }
-        guard let a = analysis else {
-            if !running { upscaleState = .unsupported }
-            return
-        }
-        let state = UpscaleSupport.modelState(width: a.width, height: a.height, scaleFactor: upscaleFactor)
-        // Keep an active download's progress while the model is still downloading.
-        if case .downloading(let current) = upscaleState, case .downloading(let fresh) = state {
-            upscaleState = .downloading(max(current, fresh))
-        } else {
-            upscaleState = state
-        }
-    }
-
-    // MARK: - Model download
-
-    func startUpscaleDownload() {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *), let a = analysis {
-            guard let dl = UpscaleModelDownload(width: a.width, height: a.height,
-                                                scaleFactor: upscaleFactor) else {
-                upscaleState = .invalid
-                return
-            }
-            modelDownload = dl
-            upscaleState = .downloading(0)
-            dl.start(progress: { [weak self] p in
-                guard let self else { return }
-                if case .downloading = self.upscaleState {
-                    self.upscaleState = .downloading(p)
-                }
-            }, completion: { [weak self] error in
-                guard let self else { return }
-                if let error {
-                    self.error = "Model download failed: \(error.localizedDescription)"
-                    self.upscaleState = .downloadRequired
-                } else {
-                    self.upscaleState = .ready
-                }
-                self.modelDownload = nil
-                self.refreshValidation()
-            })
-        }
-        #endif
     }
 
     // MARK: - Presets
@@ -674,10 +564,8 @@ final class Model: ObservableObject {
     }
 
     func applyPreset(_ p: RedshiftPreset) {
-        mode = p.mode
         multiplier = p.multiplier
         targetFPS = p.targetFPS
-        upscaleFactor = p.upscaleFactor
         codecOverride = p.codecOverride
         motionBlur = p.motionBlur && MotionBlurSupport.isSupported
         motionBlurStrength = p.motionBlurStrength
@@ -689,8 +577,8 @@ final class Model: ObservableObject {
     func saveCurrentPreset() {
         let trimmed = newPresetName.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = trimmed.isEmpty ? "Preset \(presets.count + 1)" : trimmed
-        let preset = RedshiftPreset(name: name, mode: mode, multiplier: multiplier,
-                                    targetFPS: targetFPS, upscaleFactor: upscaleFactor,
+        let preset = RedshiftPreset(name: name, multiplier: multiplier,
+                                    targetFPS: targetFPS,
                                     codecOverride: codecOverride, motionBlur: motionBlur,
                                     motionBlurStrength: motionBlurStrength, speed: effectiveSpeed)
         if let idx = presets.firstIndex(where: { $0.name == name }) {
@@ -720,7 +608,6 @@ final class Model: ObservableObject {
                              codec: codec(for: a),
                              quality: Self.fixedQuality,
                              overwrite: overwrite,
-                             upscaleFactor: effectiveUpscale,
                              motionBlur: motionBlur,
                              motionBlurStrength: motionBlurStrength,
                              speed: effectiveSpeed)

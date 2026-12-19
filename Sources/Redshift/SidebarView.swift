@@ -27,7 +27,7 @@ struct SidebarView: View {
             Button("Save") { model.saveCurrentPreset() }
             Button("Cancel", role: .cancel) { model.newPresetName = "" }
         } message: {
-            Text("Save the current mode, factor, codec, motion blur and speed for quick reuse.")
+            Text("Save the current factor, codec, motion blur and speed for quick reuse.")
         }
     }
 
@@ -273,26 +273,8 @@ struct SidebarView: View {
     private var settingsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             presetsRow
-            PanelTitle("Mode")
-                .padding(.top, 2)
-
-            HStack(spacing: 8) {
-                ForEach(EnhanceMode.allCases, id: \.self) { m in
-                    ModeTile(title: m.title, icon: m.icon, selected: model.mode == m) {
-                        model.setMode(m)
-                    }
-                }
-            }
-
-            if model.mode != .sharpen {
-                interpolationSection
-            }
-
+            interpolationSection
             motionBlurSection
-
-            if model.mode != .smooth {
-                upscaleSection
-            }
 
             if !model.issues.isEmpty { issueList }
 
@@ -312,7 +294,7 @@ struct SidebarView: View {
                         Button {
                             model.applyPreset(p)
                         } label: {
-                            Label(p.name, systemImage: model.activePresetID == p.id ? "checkmark" : p.mode.icon)
+                            Label(p.name, systemImage: model.activePresetID == p.id ? "checkmark" : "speedometer")
                         }
                     }
                     Divider()
@@ -481,92 +463,6 @@ struct SidebarView: View {
                     .font(.caption)
                     .foregroundStyle(Color.muted)
                     .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private var upscaleSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            PanelTitle("Super Resolution")
-
-            if !UpscaleSupport.offeredScaleFactors.isEmpty {
-                HStack(spacing: 8) {
-                    ForEach(UpscaleSupport.offeredScaleFactors, id: \.self) { value in
-                        FactorTile(value: value, selected: model.upscaleFactor == value) {
-                            model.setUpscaleFactor(value)
-                        }
-                    }
-                }
-            }
-
-            resolutionLine
-            upscaleModelCard
-        }
-    }
-
-    @ViewBuilder
-    private var resolutionLine: some View {
-        if let a = model.analysis {
-            let up = model.effectiveUpscale
-            HStack(spacing: 6) {
-                Image(systemName: "arrow.up.left.and.arrow.down.right").font(.caption)
-                Text("\(a.displayWidth) × \(a.displayHeight) → \(a.displayWidth * up) × \(a.displayHeight * up)")
-                    .font(.caption.weight(.semibold))
-                    .monospacedDigit()
-            }
-            .foregroundStyle(Color.accent)
-        }
-    }
-
-    @ViewBuilder
-    private var upscaleModelCard: some View {
-        if model.analysis != nil {
-            switch model.upscaleState {
-            case .unsupported:
-                Text("Upscaling isn't supported on this Mac. It needs macOS 26 or later with Apple Silicon.")
-                    .font(.caption)
-                    .foregroundStyle(Color.warn)
-                    .fixedSize(horizontal: false, vertical: true)
-            case .invalid:
-                Text("Upscaling works on clips up to 1080p, landscape (1920 × 1080) or portrait (1080 × 1920).")
-                    .font(.caption)
-                    .foregroundStyle(Color.warn)
-                    .fixedSize(horizontal: false, vertical: true)
-            case .ready:
-                Label("Super Resolution model ready", systemImage: "checkmark.circle.fill")
-                    .font(.caption)
-                    .foregroundStyle(Color.good)
-            case .downloadRequired:
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Super Resolution needs a one-time model download from Apple.")
-                        .font(.caption)
-                        .foregroundStyle(Color.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button("Download model") { model.startUpscaleDownload() }
-                        .font(.caption)
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
-            case .downloading(let p):
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Downloading model…").font(.caption).foregroundStyle(Color.muted)
-                        Spacer()
-                        Text("\(Int(min(max(p, 0), 1) * 100))%")
-                            .font(.caption)
-                            .monospacedDigit()
-                            .foregroundStyle(Color.muted)
-                    }
-                    ProgressView(value: min(max(p, 0), 1))
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
             }
         }
     }

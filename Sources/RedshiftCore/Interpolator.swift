@@ -27,8 +27,6 @@ public struct InterpolationOptions {
     public var codec: OutputCodec = .hevc
     public var quality: Double = 0.85          // 0.4 ... 1.0, ignored for ProRes
     public var overwrite: Bool = false
-    /// Super Resolution scale factor. 1 turns upscaling off.
-    public var upscaleFactor: Int = 1
     /// VideoToolbox motion blur on the output frames (macOS 26 SDK+).
     public var motionBlur: Bool = false
     /// Motion blur strength, 1...100.
@@ -39,7 +37,7 @@ public struct InterpolationOptions {
 
     public init(multiplier: Int = 2, prioritizeQuality: Bool = true,
                 codec: OutputCodec = .hevc, quality: Double = 0.85,
-                overwrite: Bool = false, upscaleFactor: Int = 1,
+                overwrite: Bool = false,
                 motionBlur: Bool = false, motionBlurStrength: Int = 50,
                 speed: Double = 1.0) {
         // The multiplier is checked by SourceProbe.validate; quality is clamped
@@ -49,7 +47,6 @@ public struct InterpolationOptions {
         self.codec = codec
         self.quality = min(max(quality, Self.qualityRange.lowerBound), Self.qualityRange.upperBound)
         self.overwrite = overwrite
-        self.upscaleFactor = upscaleFactor
         self.motionBlur = motionBlur
         self.motionBlurStrength = min(max(motionBlurStrength, 1), 100)
         self.speed = speed
@@ -106,8 +103,6 @@ public enum InterpolationError: LocalizedError {
     case writerFailed(String)
     case appendFailed(String)
     case cancelled
-    case unsupportedUpscale
-    case upscaleModelMissing
     case unsupportedMotionBlur
 
     public var message: String { errorDescription ?? "unknown error" }
@@ -121,8 +116,6 @@ public enum InterpolationError: LocalizedError {
         case .writerFailed(let m): return "Export failed: \(m)"
         case .appendFailed(let m): return "A frame was rejected by the writer: \(m)"
         case .cancelled: return "Interpolation cancelled."
-        case .unsupportedUpscale: return "Super Resolution upscaling isn't supported on this Mac."
-        case .upscaleModelMissing: return "The Super Resolution model isn't downloaded. Download it in the app first."
         case .unsupportedMotionBlur: return "Motion blur isn't supported on this Mac."
         }
     }
@@ -146,12 +139,10 @@ public final class Interpolator {
         let started = Date()
         var debugLines: [String] = []
         var samples: [String] = []
-        var convertedForFRC = 0
 
         let speed = options.speed > 0 ? options.speed : 1.0
         let timeLapse = speed > 1.0001
         let timeLapseStride = timeLapse ? max(1, Int(speed.rounded())) : 1
-        let doUpscale = options.upscaleFactor > 1
         // Time-lapse drops frames, so it never interpolates.
         let mult = timeLapse ? 1 : (options.multiplier >= 2 ? options.multiplier : 1)
         let doFRC = mult >= 2
@@ -162,8 +153,8 @@ public final class Interpolator {
         if options.motionBlur {
             guard MotionBlurSupport.isSupported else { throw InterpolationError.unsupportedMotionBlur }
         }
-        if !doFRC && !doUpscale && !timeLapse {
-            throw InterpolationError.invalidInput("Nothing to do: turn on interpolation or upscaling.")
+        if !doFRC && !timeLapse {
+            throw InterpolationError.invalidInput("Nothing to do: turn on interpolation.")
         }
 
         // MARK: Source
@@ -180,9 +171,8 @@ public final class Interpolator {
         // zero so the writer session (which starts at zero) has no gap at the front.
         let offset = startTime.isFinite ? startTime : 0
         let width = Int(size.width.rounded()), height = Int(size.height.rounded())
-        let scale = doUpscale ? options.upscaleFactor : 1
-        let outputWidth = width * scale
-        let outputHeight = height * scale
+        let outputWidth = width
+        let outputHeight = height
         // Report sizes the way the clip is shown on screen (rotation applied).
         let displayW = Int((abs(size.width * transform.a) + abs(size.height * transform.c)).rounded())
         let displayH = Int((abs(size.width * transform.b) + abs(size.height * transform.d)).rounded())
@@ -195,7 +185,7 @@ public final class Interpolator {
             analysis = try await SourceProbe.analyse(input)
         }
         let issues = SourceProbe.validate(analysis, multiplier: options.multiplier,
-                                          codec: options.codec, upscaleFactor: options.upscaleFactor,
+                                          codec: options.codec,
                                           speed: speed, motionBlur: options.motionBlur)
         let blockers = issues.filter { $0.severity == .blocker }.map { $0.message }
         if !blockers.isEmpty { throw InterpolationError.invalidInput(blockers.joined(separator: "\n")) }
@@ -203,40 +193,15 @@ public final class Interpolator {
         var report = InterpolationReport()
         report.durationSeconds = duration.seconds / speed
         report.speed = speed
-        report.outputWidth = displayW * scale
-        report.outputHeight = displayH * scale
+        report.outputWidth = displayW
+        report.outputHeight = displayH
         report.warnings = issues.filter { $0.severity == .warning }.map { $0.message }
 
         var pixelFormat: OSType = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
 
-        // MARK: Super Resolution (optional, macOS 26+)
-        var upscaleFrame: ((CVPixelBuffer, CMTime) async throws -> CVPixelBuffer)?
-        var upscaleSample: (() -> String?)?
-        var srStage: AnyObject?
-        #if compiler(>=6.2)
-        if doUpscale {
-            guard #available(macOS 26.0, *) else { throw InterpolationError.unsupportedUpscale }
-            let stage = try SuperResolutionStage(width: width, height: height,
-                                                 scaleFactor: options.upscaleFactor)
-            srStage = stage
-            pixelFormat = stage.inputPixelFormat
-            debugLines.append("super resolution: input \(PixelFormatAttribute.name(stage.inputPixelFormat)), output \(PixelFormatAttribute.name(stage.outputPixelFormat)); \(stage.planDescription)")
-            upscaleFrame = { buffer, time in
-                try await stage.process(buffer: buffer, time: time)
-            }
-            upscaleSample = { stage.firstRawSample }
-        }
-        #else
-        if doUpscale { throw InterpolationError.unsupportedUpscale }
-        #endif
-        // Keep the stage alive until the run ends.
-        defer { _ = srStage }
-
         // MARK: Frame Rate Conversion (optional)
         var frcProcessor: VTFrameProcessor?
         var frcPool: CVPixelBufferPool?
-        var frcSourceFormat: OSType?
-        var frcConverter: PixelBufferConverter?
         if doFRC {
             guard let config = VTFrameRateConversionConfiguration(
                 frameWidth: outputWidth,
@@ -252,14 +217,7 @@ public final class Interpolator {
             frcProcessor = processor
             let attrs = config.sourcePixelBufferAttributes
             let sourceFormats = PixelFormatAttribute.formats(from: attrs)
-            // If the configuration leaves the source format open (or the
-            // attribute cannot be read), fall back to the 8-bit 4:2:0 format
-            // that frame-rate conversion is known to accept.
-            frcSourceFormat = sourceFormats.first
-                ?? (doUpscale ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : nil)
-            if !doUpscale {
-                pixelFormat = sourceFormats.first ?? pixelFormat
-            }
+            pixelFormat = sourceFormats.first ?? pixelFormat
             var poolAttrs: [String: Any] = [:]
             for (key, value) in config.destinationPixelBufferAttributes { poolAttrs[key] = value }
             if poolAttrs[kCVPixelBufferIOSurfacePropertiesKey as String] == nil {
@@ -272,20 +230,9 @@ public final class Interpolator {
                 throw InterpolationError.badConfiguration("Could not create a destination pixel buffer pool.")
             }
             frcPool = pool
-            // Super Resolution and frame-rate conversion have separate buffer
-            // requirements, even when both name the same pixel format. Upscaled
-            // frames are always copied into a pool that matches the frame-rate
-            // converter's source attributes; handing it buffers from another
-            // pool gives garbled green/black frames.
-            if doUpscale, let fmt = frcSourceFormat {
-                frcConverter = try PixelBufferConverter(attributes: attrs,
-                                                        width: outputWidth, height: outputHeight,
-                                                        pixelFormat: fmt)
-            }
             let expected = sourceFormats.map { PixelFormatAttribute.name($0) }.joined(separator: ",")
             let produced = destFormats.map { PixelFormatAttribute.name($0) }.joined(separator: ",")
-            let target = frcSourceFormat.map { PixelFormatAttribute.name($0) } ?? "none"
-            debugLines.append("interpolation: FRC source formats [\(expected)], destination formats [\(produced)], conversion target \(target)")
+            debugLines.append("interpolation: FRC source formats [\(expected)], destination formats [\(produced)]")
         }
         debugLines.insert("reader: \(PixelFormatAttribute.name(pixelFormat))", at: 0)
         defer { frcProcessor?.endSession() }
@@ -462,26 +409,10 @@ public final class Interpolator {
                 let seconds = rawSeconds / speed
                 sourceFrames += 1
 
-                // Stage 1: super resolution turns the source frame into a bigger one.
-                var frameBuffer = current
+                let frameBuffer = current
                 if sourceFrames == 1 { samples.append("first reader frame pixel: \(PixelSample.rghaCenter(current))") }
-                if let upscaleFrame {
-                    frameBuffer = try await upscaleFrame(frameBuffer, gridTime(seconds))
-                    if sourceFrames == 1 {
-                        samples.append("first raw upscaled frame pixel: \(upscaleSample?() ?? "none")")
-                        samples.append("first upscaled frame pixel: \(PixelSample.rghaCenter(frameBuffer))")
-                    }
-                }
-                // Frame-rate conversion needs source frames in its own buffer
-                // layout (pixel format, padding and IOSurface backing). Copy
-                // every upscaled frame into that layout before handing it on.
-                if doFRC, doUpscale, let converter = frcConverter {
-                    frameBuffer = try converter.convert(frameBuffer)
-                    convertedForFRC += 1
-                    if sourceFrames == 1 { samples.append("first converted frame pixel: \(PixelSample.rghaCenter(frameBuffer))") }
-                }
 
-                // Stage 2: frame-rate conversion (or just emit the frame).
+                // Stage 1: frame-rate conversion (or just emit the frame).
                 if let prev = previous, doFRC, let oc = frcProcessor, let opool = frcPool {
                     try await emit(prev.buffer, at: prev.seconds)
 
@@ -536,7 +467,6 @@ public final class Interpolator {
             }
             vIn.markAsFinished()
             report.motionBlurApplied = options.motionBlur
-            if doFRC { debugLines.append("interpolated input frames converted: \(convertedForFRC)") }
             debugLines.append(contentsOf: samples)
             report.debugLines = debugLines
             report.sourceFrames = sourceFrames
