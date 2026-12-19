@@ -158,6 +158,53 @@ final class InterpolatorTests: XCTestCase {
                       "60 fps at 4x should warn about the 240 fps output")
     }
 
+    func testMultiplierOneIsOnlyAllowedWithUpscaling() {
+        let plain = SourceProbe.validate(analysis(fps: 30), multiplier: 1, codec: .hevc)
+        XCTAssertTrue(plain.contains { $0.severity == .blocker && $0.message.contains("Speed-up factor") },
+                      "1x should be rejected without upscaling")
+
+        let withUpscale = SourceProbe.validate(analysis(fps: 30), multiplier: 1, codec: .hevc, upscaleFactor: 2)
+        XCTAssertFalse(withUpscale.contains { $0.message.contains("Speed-up factor") },
+                       "1x should be allowed with upscaling")
+    }
+
+    func testUpscaleInputLimitIsEnforced() {
+        let big = SourceProbe.validate(analysis(fps: 30, width: 3840, height: 2160), multiplier: 2, codec: .hevc, upscaleFactor: 2)
+        XCTAssertTrue(big.contains { $0.severity == .blocker && $0.message.contains("Upscaling works on clips up to") },
+                      "4K input should be blocked when upscaling")
+
+        let ok = SourceProbe.validate(analysis(fps: 30, width: 1920, height: 1080), multiplier: 2, codec: .hevc, upscaleFactor: 2)
+        XCTAssertFalse(ok.contains { $0.message.contains("Upscaling works on clips up to") },
+                       "1080p input is inside the upscale limit")
+    }
+
+    func testUpscaleWarnsAboutTime() {
+        let issues = SourceProbe.validate(analysis(fps: 30, width: 1280, height: 720), multiplier: 2, codec: .hevc, upscaleFactor: 2)
+        XCTAssertTrue(issues.contains { $0.severity == .warning && $0.message.contains("takes longer") },
+                      "upscaling should warn that it takes longer")
+    }
+
+    func testPortraitUpscaleDimensions() {
+        let portrait = SourceProbe.validate(analysis(fps: 30, width: 1080, height: 1920), multiplier: 2, codec: .hevc, upscaleFactor: 2)
+        XCTAssertFalse(portrait.contains { $0.message.contains("Upscaling works on clips up to") },
+                       "portrait 1080 × 1920 should be accepted")
+
+        let tooBig = SourceProbe.validate(analysis(fps: 30, width: 1440, height: 2560), multiplier: 2, codec: .hevc, upscaleFactor: 2)
+        XCTAssertTrue(tooBig.contains { $0.severity == .blocker && $0.message.contains("Upscaling works on clips up to") },
+                      "a portrait clip over 1080p should be blocked")
+    }
+
+    func testUpscaleSupportMatchesMachine() {
+        if UpscaleSupport.isSupported {
+            XCTAssertFalse(UpscaleSupport.availableScaleFactors.isEmpty,
+                           "a supported Mac should report at least one scale factor")
+        } else {
+            let issues = SourceProbe.validate(analysis(fps: 30), multiplier: 2, codec: .hevc, upscaleFactor: 2)
+            XCTAssertTrue(issues.contains { $0.severity == .blocker && $0.message.contains("isn't supported") },
+                          "an unsupported Mac should block upscaling")
+        }
+    }
+
     func testCodecNames() {
         XCTAssertEqual(SourceProbe.codecName(0x68766331), "HEVC")   // hvc1
         XCTAssertEqual(SourceProbe.codecName(0x61766331), "H.264")  // avc1
@@ -307,5 +354,29 @@ final class InterpolatorTests: XCTestCase {
             if let ie = e as? InterpolationError, case .cancelled = ie { return }
             XCTFail("wrong error after cancel: \(e)")
         }
+    }
+
+    func testUpscaleOnlyProducesBiggerFrames() async throws {
+        try await skipIfUnsupported()
+        guard UpscaleSupport.isSupported, let scale = UpscaleSupport.availableScaleFactors.first else {
+            throw XCTSkip("this machine has no Super Resolution support")
+        }
+        let src = try fixture("clip_30_20.mov")
+        guard UpscaleSupport.modelState(width: 320, height: 240, scaleFactor: scale) == .ready else {
+            throw XCTSkip("Super Resolution model is not downloaded")
+        }
+        let out = tempDir.appendingPathComponent("upscaled-\(scale)x.mov")
+        try? FileManager.default.removeItem(at: out)
+        let r = try await Interpolator().run(input: src, output: out,
+                                             options: InterpolationOptions(multiplier: 1,
+                                                                           upscaleFactor: scale)) { _ in }
+        XCTAssertEqual(r.sourceFrames, 20)
+        XCTAssertEqual(r.outputFrames, 20, "upscale-only keeps the frame count")
+        XCTAssertEqual(r.generatedFrames, 0)
+        XCTAssertEqual(r.outputWidth, 320 * scale)
+        XCTAssertEqual(r.outputHeight, 240 * scale)
+        let a = try await SourceProbe.analyse(out)
+        XCTAssertEqual(a.width, 320 * scale)
+        XCTAssertEqual(a.height, 240 * scale)
     }
 }

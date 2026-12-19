@@ -26,6 +26,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # macos-26 ships Xcode 26, which has the macOS 26 SDK the Super
+      # Resolution code needs. Print the versions so failures are easy to read.
+      - name: Show toolchain versions
+        run: |
+          xcodebuild -version
+          swift --version
+          xcrun --sdk macosx --show-sdk-version
+
       - name: Generate the test fixtures
         run: |
           if ! command -v ffmpeg >/dev/null 2>&1; then

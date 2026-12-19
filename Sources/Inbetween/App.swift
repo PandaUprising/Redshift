@@ -7,10 +7,9 @@ import InbetweenCore
   Inbetween — frame interpolation for macOS using VideoToolbox's
   VTFrameRateConversion processor.
 
-  Three tabs:
-    Setup   - pick a clip, choose factor/codec/quality and where to write
-    Preview - before/after wipe or side-by-side comparison
-    Output  - the finished file, its stats, and a copy-to location
+  One workspace window:
+    - left sidebar: source clip, interpolation settings, run button
+    - right canvas: preview with wipe, floating transport, result card
 */
 @main
 struct InbetweenApp: App {
@@ -19,64 +18,66 @@ struct InbetweenApp: App {
     var body: some Scene {
         WindowGroup("Inbetween") {
             RootView(model: model)
-                .frame(minWidth: 920, minHeight: 620)
+                .frame(minWidth: 760, minHeight: 520)
         }
         .windowResizability(.contentMinSize)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("Open Video…") { model.openPanel() }
+                    .keyboardShortcut("o", modifiers: .command)
+            }
+            CommandMenu("Run") {
+                Button("Interpolate") { model.run() }
+                    .keyboardShortcut("r", modifiers: .command)
+                    .disabled(!model.canRun)
+                Button("Cancel") { model.cancel() }
+                    .keyboardShortcut(".", modifiers: .command)
+                    .disabled(!model.running)
+                Divider()
+                Button("Show Result in Finder") { model.revealInFinder() }
+                    .keyboardShortcut("r", modifiers: [.command, .shift])
+                    .disabled(model.resultURL == nil)
+            }
+        }
     }
 }
 
 struct RootView: View {
     @ObservedObject var model: Model
-    @State private var importing = false
+    @State private var dropTargeted = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            topBar
-            Divider()
-            content
+        HStack(spacing: 0) {
+            SidebarView(model: model, dropTargeted: dropTargeted)
+                .frame(width: 320)
+            Divider().opacity(0.35)
+            CanvasView(model: model)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
-        .fileImporter(isPresented: $importing,
-                      allowedContentTypes: [.movie, .mpeg4Movie, .quickTimeMovie]) { result in
-            if case .success(let url) = result {
-                _ = url.startAccessingSecurityScopedResource()
-                Task { @MainActor in model.load(url) }
-            }
-        }
-        .onDrop(of: [UTType.fileURL], isTargeted: nil) { providers in
+        .background(Backdrop())
+        .onDrop(of: [UTType.fileURL], isTargeted: $dropTargeted) { providers in
             guard let item = providers.first else { return false }
             _ = item.loadTransferable(type: URL.self) { result in
                 if case .success(let url) = result {
-                    _ = url.startAccessingSecurityScopedResource()
                     Task { @MainActor in model.load(url) }
                 }
             }
             return true
         }
-    }
-
-    private var topBar: some View {
-        HStack(spacing: 12) {
-            Text("Inbetween").font(.title2)
-            Picker("View", selection: $model.tab) {
-                ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button { model.openPanel() } label: {
+                    Label("Open", systemImage: "folder")
+                }
+                .help("Open a video (⌘O)")
             }
-            .pickerStyle(.segmented)
-            Spacer()
-            if let a = model.analysis {
-                Text(a.name).font(.caption).foregroundStyle(Color.muted)
+            ToolbarItem(placement: .primaryAction) {
+                Button { model.run() } label: {
+                    Label("Interpolate", systemImage: "sparkles")
+                }
+                .disabled(!model.canRun)
+                .help("Interpolate (⌘R)")
             }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        switch model.tab {
-        case .setup: SetupTab(model: model, importing: $importing)
-        case .preview: PreviewTab(model: model)
-        case .output: OutputTab(model: model)
         }
     }
 }
