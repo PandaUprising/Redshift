@@ -85,10 +85,11 @@ Exit code is `0` when every file succeeded, `1` otherwise.
 swift test
 ```
 
-The tests generate their own fixtures and drive the real VideoToolbox pipeline,
-so they check the things that actually break: exact frame counts at every factor
+The tests use the committed `.mov` files in `Tests/Fixtures` and drive the real
+VideoToolbox pipeline. They check exact frame counts at every factor,
 monotonically increasing timestamps, audio surviving the round trip, the
-overwrite guard, and cancellation.
+overwrite guard, and cancellation. If fixtures are missing, regenerate them
+with `./scripts/make_fixtures.sh` (requires `ffmpeg`).
 
 ---
 
@@ -113,7 +114,7 @@ Nothing runs on a plain commit. The build is triggered by hand, from the
 **Actions** tab (select *build* → **Run workflow**), or from the command line:
 
 ```bash
-gh workflow run build.yml                      # build only, no release
+gh workflow run build.yml -f publish_release=false  # build only, no release
 gh workflow run build.yml -f publish_release=true   # build + publish a release
 ```
 
