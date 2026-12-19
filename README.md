@@ -7,8 +7,8 @@
 **Frame-rate interpolation for macOS, straight from the video chip.**
 
 [![Build](https://github.com/PandaUprising/Redshift/actions/workflows/build.yml/badge.svg)](https://github.com/PandaUprising/Redshift/actions/workflows/build.yml)
-[![Release](https://img.shields.io/github/v/release/PandaUprising/Redshift?display_name=tag)](https://github.com/PandaUprising/Redshift/releases)
-[![Downloads](https://img.shields.io/github/downloads/PandaUprising/Redshift/total)](https://github.com/PandaUprising/Redshift/releases)
+[![Release](https://img.shields.io/github/v/release/PandaUprising/Redshift?display_name=tag&label=release)](https://github.com/PandaUprising/Redshift/releases)
+[![Downloads](https://img.shields.io/github/downloads/PandaUprising/Redshift/total?label=downloads)](https://github.com/PandaUprising/Redshift/releases)
 ![macOS 15.4+](https://img.shields.io/badge/macOS-15.4%2B-000000?logo=apple)
 ![Apple Silicon](https://img.shields.io/badge/arch-arm64-3b6f9f)
 ![Swift 6](https://img.shields.io/badge/Swift-6-f05732?logo=swift&logoColor=white)
