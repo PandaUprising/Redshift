@@ -574,6 +574,12 @@ final class InterpolatorTests: XCTestCase {
         let stats = try firstFrameStats(out)
         XCTAssertLessThan(stats.greenShare, 0.6, "output looks like a garbled green frame; \(debug)")
         XCTAssertGreaterThan(stats.variance, 20, "output frame is blank or black; \(debug)")
+        // Check every frame, including the interpolated ones.
+        let bad = try await OutputCheck.badFrames(url: out)
+        let badList = bad.map {
+            "frame \($0.index) green=\(String(format: "%.2f", $0.greenShare)) var=\(String(format: "%.1f", $0.variance)) mean=\(String(format: "%.1f", $0.mean))"
+        }.joined(separator: "; ")
+        XCTAssertTrue(bad.isEmpty, "frames look blank or garbled: \(badList); \(debug)")
     }
 
     func testMotionBlurKeepsFrameCount() async throws {

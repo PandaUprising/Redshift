@@ -86,7 +86,8 @@ public struct InterpolationReport {
     public var speed: Double = 1.0
     public var motionBlurApplied: Bool = false
     public var warnings: [String] = []
-    /// Pipeline details for `redshift-cli --debug`.
+    /// Pipeline details: pixel formats and conversions. Shown in the app's
+    /// Result card and by `redshift-cli --debug`.
     public var debugLines: [String] = []
 
     public var isClean: Bool { droppedFrames == 0 }
@@ -523,6 +524,14 @@ public final class Interpolator {
             await writer.finishWriting()
             if writer.status != .completed {
                 throw InterpolationError.writerFailed(writer.error?.localizedDescription ?? "unknown")
+            }
+
+            // Look at the first output frames: garbled green or blank black
+            // frames mean a stage produced bad buffers.
+            let bad = (try? await OutputCheck.badFrames(url: output, limit: 16)) ?? []
+            if !bad.isEmpty {
+                let list = bad.map { "\($0.index)" }.joined(separator: ", ")
+                report.warnings.append("Output check: frame(s) \(list) look blank or garbled.")
             }
         } catch {
             // Cancelled or failed: stop the writer and remove the partial file.

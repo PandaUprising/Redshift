@@ -710,6 +710,23 @@ struct SidebarView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
+                if !r.debugLines.isEmpty {
+                    DisclosureGroup("Pipeline details") {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(r.debugLines, id: \.self) { line in
+                                Text(line)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(Color.muted)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .padding(.top, 2)
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(Color.muted)
+                }
+
                 Label(model.resultURL?.lastPathComponent ?? "", systemImage: "doc")
                     .font(.caption)
                     .foregroundStyle(Color.muted)

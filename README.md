@@ -129,7 +129,8 @@ The window has two parts:
 - **Save to** — the destination folder, the final file name, and an overwrite
   switch. Use **Choose…** to pick another folder.
 - **Result** — after a run, the frame counts, output fps, duration, speed,
-  motion blur, audio status, time taken, file size, any warnings, and buttons
+  motion blur, audio status, time taken, file size, any warnings, a
+  "Pipeline details" section (pixel formats and conversions), and buttons
   for **Save a copy…** and **Show in Finder**.
 - **Interpolate** — fixed at the bottom, with a progress bar and **Cancel**
   while a run is going.

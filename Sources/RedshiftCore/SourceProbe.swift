@@ -189,3 +189,72 @@ public enum SourceProbe {
         }
     }
 }
+
+// MARK: - Output check
+
+/// Looks at decoded output frames for the failure Both mode showed: garbled
+/// green frames and blank black frames. Used after a run to warn the user, and
+/// by the tests.
+public enum OutputCheck {
+    public struct FrameStat {
+        public var index: Int
+        public var greenShare: Double
+        public var variance: Double
+        public var mean: Double
+
+        public var looksBad: Bool {
+            mean < 2.0 || (greenShare > 0.6 && variance < 500)
+        }
+    }
+
+    /// Decodes the output and returns the frames that look bad. `limit` only
+    /// checks the first frames (nil checks every frame).
+    public static func badFrames(url: URL, limit: Int? = nil) async throws -> [FrameStat] {
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else { return [] }
+        let reader = try AVAssetReader(asset: asset)
+        let out = AVAssetReaderTrackOutput(track: track,
+                                           outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        reader.add(out)
+        guard reader.startReading() else { return [] }
+        var bad: [FrameStat] = []
+        var index = 0
+        while let sb = out.copyNextSampleBuffer() {
+            if let limit, index >= limit { break }
+            defer { index += 1 }
+            guard let pb = CMSampleBufferGetImageBuffer(sb) else { continue }
+            CVPixelBufferLockBaseAddress(pb, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+            let w = CVPixelBufferGetWidth(pb)
+            let h = CVPixelBufferGetHeight(pb)
+            let bytesPerRow = CVPixelBufferGetBytesPerRow(pb)
+            guard let raw = CVPixelBufferGetBaseAddress(pb), w > 0, h > 0 else { continue }
+            let base = raw.assumingMemoryBound(to: UInt8.self)
+            let stepX = max(1, w / 48)
+            let stepY = max(1, h / 48)
+            var green = 0
+            var total = 0
+            var sum = 0.0
+            var sumSq = 0.0
+            for y in stride(from: 0, to: h, by: stepY) {
+                for x in stride(from: 0, to: w, by: stepX) {
+                    let p = base + y * bytesPerRow + x * 4
+                    let b = Double(p[0]), g = Double(p[1]), r = Double(p[2])
+                    total += 1
+                    if g > 60 && g > r * 2 && g > b * 2 { green += 1 }
+                    let lum = 0.114 * b + 0.587 * g + 0.299 * r
+                    sum += lum
+                    sumSq += lum * lum
+                }
+            }
+            guard total > 0 else { continue }
+            let mean = sum / Double(total)
+            let variance = max(0, sumSq / Double(total) - mean * mean)
+            let stat = FrameStat(index: index, greenShare: Double(green) / Double(total),
+                                 variance: variance, mean: mean)
+            if stat.looksBad { bad.append(stat) }
+        }
+        reader.cancelReading()
+        return bad
+    }
+}
