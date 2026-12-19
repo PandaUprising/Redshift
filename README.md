@@ -13,7 +13,7 @@
 ![Apple Silicon](https://img.shields.io/badge/arch-arm64-3b6f9f)
 ![Swift 6](https://img.shields.io/badge/Swift-6-f05732?logo=swift&logoColor=white)
 ![Tests](https://img.shields.io/badge/tests-29-4b8b74)
-[![Licence](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
+[![Licence](https://img.shields.io/badge/licence-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE)
 
 </div>
 
@@ -46,7 +46,7 @@ One engine, two front ends — a SwiftUI app and a CLI for batch jobs.
 | **Platform** | macOS 15.4+ on Apple Silicon |
 | **Toolchain** | Swift 6, Swift 5 language mode |
 | **Dependencies** | none beyond the macOS SDK (`ffmpeg` is optional, for test fixtures) |
-| **Licence** | MIT |
+| **Licence** | PolyForm Noncommercial 1.0.0 (noncommercial use only) |
 
 ## Contents
 
@@ -343,4 +343,6 @@ allowed but warned about, since most players and editors cap at 60 fps.
 
 ## Licence
 
-MIT — see [LICENSE](LICENSE).
+[PolyForm Noncommercial 1.0.0](LICENSE) — you may use, copy and change Redshift for any
+noncommercial purpose. Selling it, or using it commercially, needs a separate licence
+from the author.
