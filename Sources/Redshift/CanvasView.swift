@@ -166,12 +166,7 @@ struct CanvasView: View {
                 Chip("Original · \(Int((model.analysis?.fps ?? 0).rounded())) fps", icon: "play.rectangle")
                 Spacer()
                 if model.resultPlayer != nil {
-                    let w = model.outputWidth
-                    let h = model.outputHeight
-                    Chip(w > 0 && h > 0 && model.effectiveUpscale > 1
-                         ? "\(w) × \(h) · \(Int(model.outputFPS.rounded())) fps"
-                         : "Interpolated · \(Int(model.outputFPS.rounded())) fps",
-                         icon: "sparkles")
+                    Chip("Interpolated · \(Int(model.outputFPS.rounded())) fps", icon: "sparkles")
                 }
             }
             .padding(12)
