@@ -165,8 +165,8 @@ final class Model: ObservableObject {
             defer { running = false; runTask = nil }
             do {
                 let r = try await engine.run(input: input, output: out, options: options,
-                                             analysis: known) { p in
-                    progress = p
+                                             analysis: known) { [weak self] p in
+                    self?.progress = p
                 }
                 report = r
                 resultURL = out
