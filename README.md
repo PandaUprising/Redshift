@@ -278,32 +278,42 @@ scripts/                   make_dmg.sh, make_release.py, make_fixtures.sh
 Releases are manual — nothing builds on a plain commit:
 
 ```bash
-gh workflow run build.yml -f publish_release=false  # build only, no release
-gh workflow run build.yml -f publish_release=true   # build + publish a release
+gh workflow run build.yml -f publish_release=false                          # build only, no release
+gh workflow run build.yml -f publish_release=true -f release_type=patch    # bug fixes:      x.x.1
+gh workflow run build.yml -f publish_release=true -f release_type=minor    # small features: x.1.x
+gh workflow run build.yml -f publish_release=true -f release_type=major    # large features: 1.x.x
 ```
 
-Or from the **Actions** tab: *build* → **Run workflow**. Pushing a tag that
-starts with `v` (`git tag v1.2 && git push --tags`) runs the same workflow and
-publishes automatically.
+Or from the **Actions** tab: *build* → **Run workflow** and pick the release
+type. Pushing a tag that starts with `v` (`git tag v1.4.0 && git push --tags`)
+runs the same workflow and publishes that exact version.
+
+| `release_type` | Use it for | From `v1.3.2` |
+|---|---|---|
+| `patch` (default) | Bug fixes and other small changes | `v1.3.3` |
+| `minor` | Slightly larger updates: UI work, new small features | `v1.4.0` |
+| `major` | Large features, overhauls | `v2.0.0` |
+| `auto` | Use the `VERSION` file when it is higher than a patch bump, else patch | `VERSION=1.4.0` → `v1.4.0` |
 
 The workflow generates the fixtures, runs the tests, builds `Redshift.app`,
 packages `Redshift.dmg`, uploads it as an artifact, and — only when
 `publish_release` is set — publishes a release with a changelog generated from
-the commits since the last release.
+the commits since the last release. When a release will be published, the
+chosen version is written into `VERSION` before the build, so the app's
+**Check for Updates…** matches the release tag. A build-only run uses the
+`VERSION` already in the repo.
 
 Preview a release without publishing it:
 
 ```bash
-python3 scripts/make_release.py --dmg Redshift.dmg --dry-run
+python3 scripts/make_release.py --bump minor --dmg Redshift.dmg --dry-run
+python3 scripts/make_release.py --tag v1.4.0 --dmg Redshift.dmg --dry-run
 ```
 
-Version numbers come from the `VERSION` file for the first release (`v1.0`).
-Each later release with new commits takes the higher of a patch bump on the last
-tag and the `VERSION` file — so `VERSION=1.3.0` turns the next release into
-`v1.3.0` instead of `v1.2.2`. Edit `VERSION` when you want a minor or feature
-bump. The app's **Check for Updates…** compares the `VERSION` embedded in the
-build with the latest GitHub release tag, so keep `VERSION` equal to or higher
-than the last shipped release.
+Without `--bump` or `--tag`, the script uses `auto`: the higher of a patch bump
+on the last tag and the `VERSION` file. The app's **Check for Updates…**
+compares the `VERSION` embedded in the build with the latest GitHub release
+tag.
 
 ---
 
