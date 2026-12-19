@@ -297,12 +297,13 @@ Preview a release without publishing it:
 python3 scripts/make_release.py --dmg Redshift.dmg --dry-run
 ```
 
-Version numbers come from the `VERSION` file for the first release (`v1.0`);
-each later release with new commits bumps the patch number automatically. Edit
-`VERSION` (for example to `1.4`) when you want a minor bump. The app's
-**Check for Updates…** compares the `VERSION` embedded in the build (currently
-`1.3.0`) with the latest GitHub release tag, so bump `VERSION` when you ship a
-minor feature release.
+Version numbers come from the `VERSION` file for the first release (`v1.0`).
+Each later release with new commits takes the higher of a patch bump on the last
+tag and the `VERSION` file — so `VERSION=1.3.0` turns the next release into
+`v1.3.0` instead of `v1.2.2`. Edit `VERSION` when you want a minor or feature
+bump. The app's **Check for Updates…** compares the `VERSION` embedded in the
+build with the latest GitHub release tag, so keep `VERSION` equal to or higher
+than the last shipped release.
 
 ---
 

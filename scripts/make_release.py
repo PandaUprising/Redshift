@@ -10,8 +10,9 @@ locally to preview what the next release would say:
 
 Version rules:
   - First release: uses VERSION from build.sh (e.g. v1.0).
-  - After that: bumps the patch number for each release that has new commits
-    (v1.0 -> v1.0.1 -> v1.0.2 ...). Edit VERSION when you want a minor version.
+  - After that: takes the higher of bumping the patch number for releases
+    with new commits (v1.0 -> v1.0.1 -> v1.0.2 ...) and the VERSION file.
+    Edit VERSION (e.g. to 1.3.0) when you want a minor version.
 """
 
 import argparse
@@ -86,6 +87,13 @@ def bump_patch(version):
     return ".".join(parts)
 
 
+def version_tuple(version):
+    parts = [int(p) for p in version.split(".")]
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts)
+
+
 def commits_since(repo, tag, sha):
     comparison = gh_api(f"repos/{repo}/compare/{tag}...{sha}", per_page=100)
     return comparison.get("commits", [])
@@ -143,7 +151,9 @@ def main():
         if not commits:
             print(f"Nothing to release: no commits since {previous['tag_name']}.")
             return
-        version = bump_patch(normalise(previous["tag_name"]))
+        bumped = bump_patch(normalise(previous["tag_name"]))
+        declared = normalise(version_from_repo() or "")
+        version = declared if declared and version_tuple(declared) > version_tuple(bumped) else bumped
     else:
         version = normalise(version_from_repo()) or "1.0"
         commits = all_commits(args.repo, args.sha)

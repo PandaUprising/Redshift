@@ -361,16 +361,18 @@ struct SidebarView: View {
                     .foregroundStyle(Color.muted)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                Picker("Frame rate", selection: Binding(get: { model.targetFPS }, set: { model.setTargetFPS($0) })) {
-                    Text("Factor").tag(Int?.none)
-                    Text("60 fps").tag(Int?.some(60))
-                    Text("120 fps").tag(Int?.some(120))
+                if !model.speed.isSlowMotion {
+                    Picker("Frame rate", selection: Binding(get: { model.targetFPS }, set: { model.setTargetFPS($0) })) {
+                        Text("Factor").tag(Int?.none)
+                        Text("60 fps").tag(Int?.some(60))
+                        Text("120 fps").tag(Int?.some(120))
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .font(.caption)
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .font(.caption)
 
-                if let target = model.targetFPS {
+                if let target = model.targetFPS, !model.speed.isSlowMotion {
                     targetLine(target)
                 } else {
                     HStack(spacing: 8) {
@@ -591,7 +593,10 @@ struct SidebarView: View {
                      : "Encoded as \(model.outputSummary)")
                     .font(.caption)
                     .foregroundStyle(Color.muted)
-                Text("Estimated size ≈ \(humanSize(model.estimatedSize)) · audio copied without re-encode")
+                let audioNote = abs(model.effectiveSpeed - 1) < 0.0001
+                    ? "audio copied without re-encode"
+                    : "audio skipped at this speed"
+                Text("Estimated size ≈ \(humanSize(model.estimatedSize)) · \(audioNote)")
                     .font(.caption)
                     .foregroundStyle(Color.muted)
             }

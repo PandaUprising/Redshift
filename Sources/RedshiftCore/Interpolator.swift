@@ -64,7 +64,6 @@ public struct InterpolationOptions {
     public static let speeds: [Double] = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0]
 
     public var isPreset: Bool { Self.presetMultipliers.contains(multiplier) }
-    public var isTimeLapse: Bool { speed > 1.0001 }
 }
 
 // MARK: - Report
@@ -327,8 +326,6 @@ public final class Interpolator {
                 i.expectsMediaDataInRealTime = false
                 writer.add(i)
                 aIn = i
-            } else if aTrack != nil && !copiesAudio {
-                report.warnings.append("Audio is skipped when the speed changes.")
             }
 
             guard reader.startReading() else { throw InterpolationError.writerFailed(reader.error?.localizedDescription ?? "reader") }

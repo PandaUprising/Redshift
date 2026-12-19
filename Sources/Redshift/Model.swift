@@ -112,6 +112,21 @@ private struct ReleasePayload: Decodable {
     let prerelease: Bool?
 }
 
+/// Throttles engine progress callbacks to whole percents before hopping to the
+/// main actor.
+private final class ProgressGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last = -1
+
+    func shouldSend(_ percent: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard percent != last else { return false }
+        last = percent
+        return true
+    }
+}
+
 @MainActor
 final class Model: ObservableObject {
     // MARK: Queue
@@ -190,9 +205,10 @@ final class Model: ObservableObject {
     /// High fixed quality for HEVC and H.264; ProRes ignores it.
     static let fixedQuality = 0.85
 
-    /// The codec the output will use when there is no manual override.
-    var autoCodec: OutputCodec {
-        switch analysis?.codec {
+    /// The codec an output follows when there is no manual override. Resolved
+    /// per clip, so a mixed-codec queue keeps each source codec.
+    func autoCodec(for a: SourceAnalysis) -> OutputCodec {
+        switch a.codec {
         case "HEVC": return .hevc
         case "H.264": return .h264
         case "ProRes": return .proRes422
@@ -200,12 +216,24 @@ final class Model: ObservableObject {
         }
     }
 
+    func codec(for a: SourceAnalysis) -> OutputCodec { codecOverride ?? autoCodec(for: a) }
+
+    /// True when a clip's source codec cannot be written and HEVC is used instead.
+    func codecIsFallback(for a: SourceAnalysis) -> Bool {
+        guard codecOverride == nil else { return false }
+        return !["HEVC", "H.264", "ProRes"].contains(a.codec)
+    }
+
+    var autoCodec: OutputCodec {
+        guard let a = analysis else { return .hevc }
+        return autoCodec(for: a)
+    }
+
     var codec: OutputCodec { codecOverride ?? autoCodec }
 
-    /// True when the source codec cannot be written and HEVC is used instead.
     var codecIsFallback: Bool {
-        guard codecOverride == nil, let a = analysis else { return false }
-        return !["HEVC", "H.264", "ProRes"].contains(a.codec)
+        guard let a = analysis else { return false }
+        return codecIsFallback(for: a)
     }
 
     var outputSummary: String {
@@ -229,15 +257,6 @@ final class Model: ObservableObject {
         }
         return multiplier
     }
-
-    /// Multiplier sent to the engine for the selected clip's validation.
-    var effectiveMultiplier: Int {
-        guard let a = analysis else { return mode == .sharpen || speed.isTimeLapse ? 1 : multiplier }
-        return resolvedMultiplier(for: a)
-    }
-
-    func outputWidth(for a: SourceAnalysis) -> Int { a.displayWidth * effectiveUpscale }
-    func outputHeight(for a: SourceAnalysis) -> Int { a.displayHeight * effectiveUpscale }
 
     var outputWidth: Int { (analysis?.displayWidth ?? 0) * effectiveUpscale }
     var outputHeight: Int { (analysis?.displayHeight ?? 0) * effectiveUpscale }
@@ -283,7 +302,7 @@ final class Model: ObservableObject {
             let ext = a.url.pathExtension.lowercased()
             if ext == "mp4" || ext == "mov" { return ext }
         }
-        return codec.fileExtension
+        return codec(for: a).fileExtension
     }
 
     var outputExtension: String {
@@ -331,11 +350,6 @@ final class Model: ObservableObject {
         return dir.appendingPathComponent(outputFileName(for: a))
     }
 
-    var outputURL: URL? {
-        guard let a = analysis else { return nil }
-        return outputURL(for: a)
-    }
-
     var outputFPS: Double {
         guard let r = report, r.durationSeconds > 0 else { return 0 }
         return Double(r.outputFrames) / r.durationSeconds
@@ -353,7 +367,7 @@ final class Model: ObservableObject {
         return OutputSizeEstimate.estimateBytes(
             width: outW, height: outH,
             fps: frames / a.duration, duration: a.duration,
-            codec: codec, quality: Self.fixedQuality,
+            codec: codec(for: a), quality: Self.fixedQuality,
             hasAudio: a.hasAudio, copiesAudio: abs(s - 1) < 0.0001)
     }
 
@@ -387,10 +401,6 @@ final class Model: ObservableObject {
     }
 
     // MARK: - Queue
-
-    func load(_ url: URL) {
-        add([url])
-    }
 
     func add(_ urls: [URL]) {
         guard !running else { return }
@@ -581,7 +591,7 @@ final class Model: ObservableObject {
     }
 
     private func validation(for a: SourceAnalysis) -> [ValidationIssue] {
-        SourceProbe.validate(a, multiplier: resolvedMultiplier(for: a), codec: codec,
+        SourceProbe.validate(a, multiplier: resolvedMultiplier(for: a), codec: codec(for: a),
                              upscaleFactor: effectiveUpscale, speed: effectiveSpeed,
                              motionBlur: motionBlur)
     }
@@ -604,7 +614,10 @@ final class Model: ObservableObject {
         if !factors.isEmpty && !factors.contains(upscaleFactor) {
             upscaleFactor = factors.contains(2) ? 2 : factors[0]
         }
-        guard let a = analysis else { return }
+        guard let a = analysis else {
+            if !running { upscaleState = .unsupported }
+            return
+        }
         let state = UpscaleSupport.modelState(width: a.width, height: a.height, scaleFactor: upscaleFactor)
         // Keep an active download's progress while the model is still downloading.
         if case .downloading(let current) = upscaleState, case .downloading(let fresh) = state {
@@ -666,7 +679,7 @@ final class Model: ObservableObject {
         targetFPS = p.targetFPS
         upscaleFactor = p.upscaleFactor
         codecOverride = p.codecOverride
-        motionBlur = p.motionBlur
+        motionBlur = p.motionBlur && MotionBlurSupport.isSupported
         motionBlurStrength = p.motionBlurStrength
         speed = PlaybackSpeed.match(p.speed)
         activePresetID = p.id
@@ -704,7 +717,7 @@ final class Model: ObservableObject {
     private func options(for a: SourceAnalysis) -> InterpolationOptions {
         InterpolationOptions(multiplier: resolvedMultiplier(for: a),
                              prioritizeQuality: true,
-                             codec: codec,
+                             codec: codec(for: a),
                              quality: Self.fixedQuality,
                              overwrite: overwrite,
                              upscaleFactor: effectiveUpscale,
@@ -740,6 +753,9 @@ final class Model: ObservableObject {
                 if let blocker = blockers.first {
                     update(id) { $0.status = .failed; $0.progress = 0; $0.error = blocker.message }
                     failed += 1
+                    let overall = Double(offset + 1) / Double(max(1, total))
+                    progress = overall
+                    updateDock(overall)
                     continue
                 }
 
@@ -751,6 +767,9 @@ final class Model: ObservableObject {
                         $0.error = "\(out.lastPathComponent) already exists. Turn on Overwrite or change the name."
                     }
                     failed += 1
+                    let overall = Double(offset + 1) / Double(max(1, total))
+                    progress = overall
+                    updateDock(overall)
                     continue
                 }
 
@@ -767,9 +786,14 @@ final class Model: ObservableObject {
                 }
 
                 let opts = options(for: a)
+                let gate = ProgressGate()
                 do {
                     let r = try await Interpolator().run(input: url, output: out, options: opts,
                                                          analysis: a) { [weak self] p in
+                        // Coalesce to whole percents so a long clip does not queue
+                        // thousands of main-actor updates.
+                        let pct = min(100, max(0, Int(p * 100)))
+                        guard gate.shouldSend(pct) else { return }
                         let base = Double(offset) / Double(max(1, total))
                         let overall = base + p / Double(max(1, total))
                         Task { @MainActor [weak self] in
