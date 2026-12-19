@@ -527,7 +527,7 @@ final class InterpolatorTests: XCTestCase {
         defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
         let w = CVPixelBufferGetWidth(pb)
         let h = CVPixelBufferGetHeight(pb)
-        let stride = CVPixelBufferGetBytesPerRow(pb)
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(pb)
         guard let raw = CVPixelBufferGetBaseAddress(pb) else { return (1, 0) }
         let base = raw.assumingMemoryBound(to: UInt8.self)
         var green = 0
@@ -537,7 +537,7 @@ final class InterpolatorTests: XCTestCase {
         let stepY = max(1, h / 64)
         for y in stride(from: 0, to: h, by: stepY) {
             for x in stride(from: 0, to: w, by: stepX) {
-                let p = base + y * stride + x * 4
+                let p = base + y * bytesPerRow + x * 4
                 let b = Double(p[0]), g = Double(p[1]), r = Double(p[2])
                 total += 1
                 if g > 60 && g > r * 2.0 && g > b * 2.0 { green += 1 }
