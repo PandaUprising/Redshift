@@ -12,7 +12,7 @@
 ![macOS 15.4+](https://img.shields.io/badge/macOS-15.4%2B-000000?logo=apple)
 ![Apple Silicon](https://img.shields.io/badge/arch-arm64-3b6f9f)
 ![Swift 6](https://img.shields.io/badge/Swift-6-f05732?logo=swift&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-34-4b8b74)
+![Tests](https://img.shields.io/badge/tests-35-4b8b74)
 [![Licence](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 
 </div>
@@ -225,7 +225,7 @@ prints each step.
 swift test
 ```
 
-Thirty-four tests, in two layers:
+Thirty-five tests, in two layers:
 
 1. **Pure logic** — validation rules, codec settings, frame-count maths,
    target frame rate choices, speed and motion blur validation, size-estimate
@@ -234,8 +234,9 @@ Thirty-four tests, in two layers:
 2. **End-to-end** — drives the real VideoToolbox pipeline against tiny clips in
    `Tests/Fixtures/`, checking exact frame counts at every factor, strictly
    increasing timestamps, audio surviving the round trip and being copied
-   without re-encode, time-lapse frame dropping, slow-motion duration, the
-   overwrite guard, and cancellation. The Super Resolution and motion blur
+   without re-encode, time-lapse frame dropping, slow-motion duration, a
+   combined upscale + interpolate run that checks the frames are not garbled
+   green/black, the overwrite guard, and cancellation. The Super Resolution and motion blur
    end-to-end tests run only when the Mac supports them (and, for upscaling,
    when the model is already downloaded); they never download anything.
 

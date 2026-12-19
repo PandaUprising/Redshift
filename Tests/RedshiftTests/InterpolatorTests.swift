@@ -511,6 +511,70 @@ final class InterpolatorTests: XCTestCase {
                        CMFormatDescriptionGetMediaSubType(outputFormat!))
     }
 
+    /// Samples the first decoded frame: the share of strongly-green pixels and
+    /// the brightness variance. A solid or garbled green/black frame has a high
+    /// green share and near-zero variance.
+    private func firstFrameStats(_ url: URL) throws -> (greenShare: Double, variance: Double) {
+        let asset = AVURLAsset(url: url)
+        guard let track = asset.tracks(withMediaType: .video).first else { return (1, 0) }
+        let reader = try AVAssetReader(asset: asset)
+        let out = AVAssetReaderTrackOutput(track: track,
+                                          outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        reader.add(out)
+        reader.startReading()
+        guard let sb = out.copyNextSampleBuffer(), let pb = CMSampleBufferGetImageBuffer(sb) else { return (1, 0) }
+        CVPixelBufferLockBaseAddress(pb, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        let w = CVPixelBufferGetWidth(pb)
+        let h = CVPixelBufferGetHeight(pb)
+        let stride = CVPixelBufferGetBytesPerRow(pb)
+        guard let raw = CVPixelBufferGetBaseAddress(pb) else { return (1, 0) }
+        let base = raw.assumingMemoryBound(to: UInt8.self)
+        var green = 0
+        var total = 0
+        var lums: [Double] = []
+        let stepX = max(1, w / 64)
+        let stepY = max(1, h / 64)
+        for y in stride(from: 0, to: h, by: stepY) {
+            for x in stride(from: 0, to: w, by: stepX) {
+                let p = base + y * stride + x * 4
+                let b = Double(p[0]), g = Double(p[1]), r = Double(p[2])
+                total += 1
+                if g > 60 && g > r * 2.0 && g > b * 2.0 { green += 1 }
+                lums.append(0.114 * b + 0.587 * g + 0.299 * r)
+            }
+        }
+        let mean = lums.reduce(0, +) / Double(max(1, lums.count))
+        let variance = lums.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(max(1, lums.count))
+        return (total > 0 ? Double(green) / Double(total) : 1, variance)
+    }
+
+    func testUpscaleAndInterpolateProducesValidFrames() async throws {
+        try await skipIfUnsupported()
+        guard UpscaleSupport.isSupported, let scale = UpscaleSupport.availableScaleFactors.first else {
+            throw XCTSkip("this machine has no Super Resolution support")
+        }
+        let src = try fixture("clip_30_20.mov")
+        guard UpscaleSupport.modelState(width: 320, height: 240, scaleFactor: scale) == .ready else {
+            throw XCTSkip("Super Resolution model is not downloaded")
+        }
+        let out = tempDir.appendingPathComponent("both-\(scale)x.mov")
+        try? FileManager.default.removeItem(at: out)
+        let r = try await Interpolator().run(input: src, output: out,
+                                             options: InterpolationOptions(multiplier: 2,
+                                                                           upscaleFactor: scale)) { _ in }
+        XCTAssertEqual(r.sourceFrames, 20)
+        XCTAssertEqual(r.outputFrames, 39, "upscale + interpolate should still produce 2× frames")
+        XCTAssertEqual(r.outputWidth, 320 * scale)
+        XCTAssertEqual(r.outputHeight, 240 * scale)
+        let a = try await SourceProbe.analyse(out)
+        XCTAssertEqual(a.width, 320 * scale)
+        XCTAssertEqual(a.height, 240 * scale)
+        let stats = try firstFrameStats(out)
+        XCTAssertLessThan(stats.greenShare, 0.6, "output looks like a garbled green frame")
+        XCTAssertGreaterThan(stats.variance, 20, "output frame is blank or black")
+    }
+
     func testMotionBlurKeepsFrameCount() async throws {
         try await skipIfUnsupported()
         guard MotionBlurSupport.isSupported else { throw XCTSkip("this Mac has no motion blur support") }

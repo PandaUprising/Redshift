@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreMedia
+import CoreImage
 import VideoToolbox
 
 // MARK: - Options
@@ -226,6 +227,8 @@ public final class Interpolator {
         // MARK: Frame Rate Conversion (optional)
         var frcProcessor: VTFrameProcessor?
         var frcPool: CVPixelBufferPool?
+        var frcSourceFormat: OSType?
+        var frcInputPool: CVPixelBufferPool?
         if doFRC {
             guard let config = VTFrameRateConversionConfiguration(
                 frameWidth: outputWidth,
@@ -239,12 +242,12 @@ public final class Interpolator {
             let processor = VTFrameProcessor()
             try processor.startSession(configuration: config)
             frcProcessor = processor
+            let attrs = config.sourcePixelBufferAttributes
+            let fmtValue = attrs[kCVPixelBufferPixelFormatTypeKey as String]
+            let sourceFormats: [OSType] = (fmtValue as? [OSType]) ?? ((fmtValue as? OSType).map { [$0] } ?? [])
+            frcSourceFormat = sourceFormats.first
             if !doUpscale {
-                let attrs = config.sourcePixelBufferAttributes
-                let fmtValue = attrs[kCVPixelBufferPixelFormatTypeKey as String]
-                pixelFormat = (fmtValue as? [OSType])?.first ??
-                              (fmtValue as? OSType) ??
-                              pixelFormat
+                pixelFormat = sourceFormats.first ?? pixelFormat
             }
             var poolOut: CVPixelBufferPool?
             let poolStatus = CVPixelBufferPoolCreate(nil, nil, config.destinationPixelBufferAttributes as CFDictionary, &poolOut)
@@ -252,6 +255,26 @@ public final class Interpolator {
                 throw InterpolationError.badConfiguration("Could not create a destination pixel buffer pool.")
             }
             frcPool = pool
+            // Super Resolution can output a different pixel format than the one
+            // frame-rate conversion expects for its source frames. Convert the
+            // upscaled frames when they differ; handing the converter a foreign
+            // format produces garbled green/black frames.
+            if doUpscale, let fmt = frcSourceFormat {
+                var a: [String: Any] = [:]
+                for (k, v) in attrs { a[k] = v }
+                a[kCVPixelBufferPixelFormatTypeKey as String] = fmt
+                a[kCVPixelBufferWidthKey as String] = outputWidth
+                a[kCVPixelBufferHeightKey as String] = outputHeight
+                if a[kCVPixelBufferIOSurfacePropertiesKey as String] == nil {
+                    a[kCVPixelBufferIOSurfacePropertiesKey as String] = [String: Any]()
+                }
+                var inPool: CVPixelBufferPool?
+                guard CVPixelBufferPoolCreate(nil, nil, a as CFDictionary, &inPool) == kCVReturnSuccess,
+                      let made = inPool else {
+                    throw InterpolationError.badConfiguration("Could not create an interpolation input pool.")
+                }
+                frcInputPool = made
+            }
         }
         defer { frcProcessor?.endSession() }
 
@@ -272,6 +295,21 @@ public final class Interpolator {
         #endif
         defer { _ = blurStage }
         let copiesAudio = abs(speed - 1) < 0.0001
+        let ciContext = CIContext(options: nil)
+
+        /// Renders a frame into the pixel format frame-rate conversion expects.
+        func convertForFRC(_ buffer: CVPixelBuffer, pool: CVPixelBufferPool) throws -> CVPixelBuffer {
+            var out: CVPixelBuffer?
+            guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out) == kCVReturnSuccess, let out else {
+                throw InterpolationError.badConfiguration("Could not allocate a frame for interpolation input.")
+            }
+            let image = CIImage(cvPixelBuffer: buffer)
+            let w = CVPixelBufferGetWidth(out)
+            let h = CVPixelBufferGetHeight(out)
+            ciContext.render(image, to: out, bounds: CGRect(x: 0, y: 0, width: w, height: h),
+                             colorSpace: CGColorSpaceCreateDeviceRGB())
+            return out
+        }
 
         // MARK: Output location
         if FileManager.default.fileExists(atPath: output.path) {
@@ -428,6 +466,12 @@ public final class Interpolator {
                 var frameBuffer = current
                 if let upscaleFrame {
                     frameBuffer = try await upscaleFrame(frameBuffer, gridTime(seconds))
+                }
+                // The interpolator only accepts its own source pixel format.
+                if doFRC, let fmt = frcSourceFormat,
+                   CVPixelBufferGetPixelFormatType(frameBuffer) != fmt,
+                   let pool = frcInputPool {
+                    frameBuffer = try convertForFRC(frameBuffer, pool: pool)
                 }
 
                 // Stage 2: frame-rate conversion (or just emit the frame).
