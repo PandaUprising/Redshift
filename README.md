@@ -238,7 +238,7 @@ Sources/RedshiftCore/     the engine
   Interpolator.swift       the VideoToolbox pipeline (blur, interpolate, speed)
   Features.swift           target-fps plan, size estimate, motion blur stage, version check
 Sources/Redshift/         the SwiftUI app
-  App.swift                window, toolbar, menus, drops
+  App.swift                window, menus, drops
   SidebarView.swift        clip queue, presets, settings, result, run button
   CanvasView.swift         preview stage, transport, player sync
   Model.swift              app state, queue runner, presets, Dock/notifications, updates

@@ -109,20 +109,5 @@ struct RootView: View {
         } message: {
             Text(model.updateMessage ?? "")
         }
-        .toolbar {
-            ToolbarItem(placement: .navigation) {
-                Button { model.openPanel() } label: {
-                    Label("Add", systemImage: "folder")
-                }
-                .help("Add videos (⌘O)")
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button { model.run() } label: {
-                    Label("Interpolate", systemImage: "sparkles")
-                }
-                .disabled(!model.canRun)
-                .help("Interpolate (⌘R)")
-            }
-        }
     }
 }
