@@ -8,9 +8,12 @@ import InbetweenCore
   Two layers:
 
   1. Pure logic (validation, codecs, timing maths) - runs everywhere, instantly.
-  2. End-to-end runs against committed fixtures in Tests/Fixtures, so the
-     tests never depend on a hand-rolled AVAssetWriter fixture generator.
-     These are skipped on machines whose VideoToolbox has no frame-rate
+  2. End-to-end runs against small clips in Tests/Fixtures, produced by
+     scripts/make_fixtures.sh (CI runs it before the suite). Hand-rolling the
+     same clips with AVAssetWriter is unreliable - the writer's audio/video
+     mux stalls - so ffmpeg is the generator of record. Missing fixtures make
+     the end-to-end tests skip rather than fail.
+     These are also skipped on machines whose VideoToolbox has no frame-rate
      conversion hardware (GitHub's macOS runners, for example).
 */
 final class InterpolatorTests: XCTestCase {

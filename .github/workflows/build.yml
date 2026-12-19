@@ -26,6 +26,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Generate the test fixtures
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            brew install ffmpeg
+          fi
+          ./scripts/make_fixtures.sh
+
       - name: Run the test suite
         run: swift test
 
