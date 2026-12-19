@@ -12,7 +12,7 @@
 ![macOS 15.4+](https://img.shields.io/badge/macOS-15.4%2B-000000?logo=apple)
 ![Apple Silicon](https://img.shields.io/badge/arch-arm64-3b6f9f)
 ![Swift 6](https://img.shields.io/badge/Swift-6-f05732?logo=swift&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-33-4b8b74)
+![Tests](https://img.shields.io/badge/tests-34-4b8b74)
 [![Licence](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 
 </div>
@@ -104,6 +104,10 @@ The window has two parts:
 
 ### Sidebar
 
+- **This Mac** — a short checklist of what the machine supports: frame
+  interpolation, Super Resolution (with the offered factors), motion blur, and
+  the always-on features, with the macOS version. Unsupported items have a note
+  on what is needed.
 - **Clips** — the queue. Each row has a thumbnail, name, status and progress,
   with a remove button. Click a row to select it; drop more files or use **+**
   to add. Chips under the list show the selected clip's resolution, frame rate,
@@ -185,6 +189,7 @@ swift build -c release
 | `--fast` | Trade quality for speed |
 | `--overwrite` | Replace an existing output; without it the CLI refuses |
 | `--list` | Print the analysis and exit, without doing work |
+| `--capabilities` | Print what this Mac supports (interpolation, Super Resolution, motion blur) and exit |
 | `--version` | Print the version and exit |
 
 Exit codes: `0` when every file succeeded, `1` when a job failed, `2` for bad
@@ -220,11 +225,12 @@ prints each step.
 swift test
 ```
 
-Thirty-three tests, in two layers:
+Thirty-four tests, in two layers:
 
 1. **Pure logic** — validation rules, codec settings, frame-count maths,
    target frame rate choices, speed and motion blur validation, size-estimate
-   ordering and update version comparison. Runs anywhere, instantly.
+   ordering, machine capability reporting and update version comparison. Runs
+   anywhere, instantly.
 2. **End-to-end** — drives the real VideoToolbox pipeline against tiny clips in
    `Tests/Fixtures/`, checking exact frame counts at every factor, strictly
    increasing timestamps, audio surviving the round trip and being copied

@@ -11,6 +11,7 @@ struct SidebarView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if let update = model.updateAvailable { updateBanner(update) }
+                    capabilitiesSection
                     sourceSection
                     settingsSection
                     if model.report != nil { resultSection }
@@ -52,6 +53,43 @@ struct SidebarView: View {
         .background(Color.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
             .strokeBorder(Color.accent.opacity(0.35), lineWidth: 1))
+    }
+
+    // MARK: - This Mac
+
+    private var capabilitiesSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                PanelTitle("This Mac")
+                Spacer()
+                Text(model.capabilities.osVersion)
+                    .font(.caption2)
+                    .foregroundStyle(Color.muted)
+            }
+            VStack(alignment: .leading, spacing: 7) {
+                ForEach(model.capabilities.items, id: \.title) { item in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: item.available ? "checkmark.circle.fill" : "xmark.circle")
+                            .font(.caption)
+                            .foregroundStyle(item.available ? Color.good : Color.muted)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(item.title)
+                                .font(.caption.weight(.semibold))
+                            Text(item.detail)
+                                .font(.caption2)
+                                .foregroundStyle(Color.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+        }
     }
 
     // MARK: - Source / queue

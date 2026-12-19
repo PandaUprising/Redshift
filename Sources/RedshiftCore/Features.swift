@@ -86,6 +86,52 @@ public enum UpdateVersion {
     public static let latestReleaseURL = URL(string: "https://api.github.com/repos/PandaUprising/Redshift/releases/latest")!
 }
 
+// MARK: - Machine capabilities
+
+/// What this Mac can do, shown to the user before they pick settings.
+public struct MachineCapabilities {
+    public struct Item {
+        public let title: String
+        public let available: Bool
+        public let detail: String
+
+        public init(title: String, available: Bool, detail: String) {
+            self.title = title
+            self.available = available
+            self.detail = detail
+        }
+    }
+
+    public let osVersion: String
+    public let items: [Item]
+
+    public static func current() -> MachineCapabilities {
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        let os = "macOS \(v.majorVersion).\(v.minorVersion)" + (v.patchVersion > 0 ? ".\(v.patchVersion)" : "")
+        let frc = VTFrameRateConversionConfiguration.isSupported
+        let sr = UpscaleSupport.isSupported
+        let factors = UpscaleSupport.offeredScaleFactors
+        let blur = MotionBlurSupport.isSupported
+        let factorList = sr && !factors.isEmpty
+            ? " (\(factors.map { "\($0)×" }.joined(separator: ", ")))"
+            : ""
+        let items: [Item] = [
+            Item(title: "Frame interpolation", available: frc,
+                 detail: frc ? "Smooth at 2×–8×, 60/120 fps targets, slow motion"
+                             : "Not supported on this Mac"),
+            Item(title: "Super Resolution", available: sr,
+                 detail: sr ? "ML upscaling up to 1080p\(factorList)"
+                            : "Not supported on this Mac (needs macOS 26 or later with Apple Silicon)"),
+            Item(title: "Motion blur", available: blur,
+                 detail: blur ? "VideoToolbox motion blur processor"
+                              : "Not supported on this Mac (needs the macOS 26 SDK and a supported Mac)"),
+            Item(title: "Queue, presets, audio copy, size estimate", available: true,
+                 detail: "Always available")
+        ]
+        return MachineCapabilities(osVersion: os, items: items)
+    }
+}
+
 // MARK: - Motion blur support
 
 public enum MotionBlurSupport {

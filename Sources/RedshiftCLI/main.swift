@@ -31,6 +31,7 @@ struct Args {
     var speed = 1.0
     var motionBlur = false
     var blurStrength = 50
+    var capabilities = false
 }
 
 func die(_ message: String) -> Never {
@@ -59,6 +60,7 @@ func usage() -> Never {
       --fast                prioritise speed over quality
       --overwrite           allow clobbering an existing output
       --list                print analysis and exit
+      --capabilities        print what this Mac supports and exit
       --version             print the version and exit
     """)
     exit(0)
@@ -123,6 +125,7 @@ while i < raw.count {
     case "--fast": args.prioritizeQuality = false
     case "--overwrite": args.overwrite = true
     case "--list": args.listOnly = true
+    case "--capabilities": args.capabilities = true
     case "--version", "-v":
         print(cliVersion)
         exit(0)
@@ -133,6 +136,15 @@ while i < raw.count {
         else { die("unknown option '\(token)'") }
     }
     i += 1
+}
+
+if args.capabilities {
+    let caps = MachineCapabilities.current()
+    print("Redshift \(cliVersion) on \(caps.osVersion)")
+    for item in caps.items {
+        print("  [\(item.available ? "yes" : "no ")] \(item.title): \(item.detail)")
+    }
+    exit(0)
 }
 
 if args.inputs.isEmpty { usage() }

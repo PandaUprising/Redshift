@@ -156,6 +156,9 @@ final class Model: ObservableObject {
     @Published var updateAvailable: UpdateInfo?
     @Published var updateMessage: String?
 
+    /// What this Mac supports (interpolation, Super Resolution, motion blur).
+    let capabilities = MachineCapabilities.current()
+
     private var runTask: Task<Void, Never>?
     private var modelDownload: AnyObject?
 

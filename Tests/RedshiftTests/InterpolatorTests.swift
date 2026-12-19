@@ -436,6 +436,20 @@ final class InterpolatorTests: XCTestCase {
         XCTAssertGreaterThan(withAudio, silent)
     }
 
+    func testMachineCapabilitiesReflectSupport() {
+        let caps = MachineCapabilities.current()
+        XCTAssertEqual(caps.items.count, 4)
+        let frc = caps.items.first { $0.title == "Frame interpolation" }
+        XCTAssertEqual(frc?.available, VTFrameRateConversionConfiguration.isSupported)
+        let sr = caps.items.first { $0.title == "Super Resolution" }
+        XCTAssertEqual(sr?.available, UpscaleSupport.isSupported)
+        let blur = caps.items.first { $0.title == "Motion blur" }
+        XCTAssertEqual(blur?.available, MotionBlurSupport.isSupported)
+        let always = caps.items.first { $0.title.hasPrefix("Queue") }
+        XCTAssertEqual(always?.available, true)
+        XCTAssertFalse(caps.osVersion.isEmpty)
+    }
+
     func testUpdateVersionComparison() {
         XCTAssertTrue(UpdateVersion.isNewer("v1.4.0", than: "1.3.0"))
         XCTAssertFalse(UpdateVersion.isNewer("v1.3.0", than: "1.3.0"))
