@@ -1,7 +1,6 @@
 import Foundation
 import AVFoundation
 import CoreMedia
-import CoreImage
 import CoreVideo
 import VideoToolbox
 
@@ -22,6 +21,64 @@ public enum PixelFormatAttribute {
         if let n = value as? NSNumber { return n.uint32Value }
         return nil
     }
+
+    /// Human-readable four-character code for logs (for example "420v").
+    public static func name(_ code: OSType) -> String {
+        let bytes = [24, 16, 8, 0].map { UInt8((code >> $0) & 0xFF) }
+        if bytes.allSatisfy({ $0 >= 32 && $0 < 127 }), let s = String(bytes: bytes, encoding: .ascii) {
+            return s
+        }
+        return String(format: "0x%08X", code)
+    }
+}
+
+// MARK: - Pixel buffer conversion
+
+/// Converts pixel buffers to another pixel format and/or size with
+/// VideoToolbox's pixel transfer session. Used between pipeline stages whose
+/// pixel formats differ; avoids Core Image colour-space pitfalls and works on
+/// IOSurface-backed buffers from CVPixelBuffer pools.
+public final class PixelBufferConverter {
+    private let session: VTPixelTransferSession
+    private let pool: CVPixelBufferPool
+
+    public init(attributes: [String: any Sendable], width: Int, height: Int,
+                pixelFormat: OSType) throws {
+        var a: [String: Any] = [:]
+        for (key, value) in attributes { a[key] = value }
+        a[kCVPixelBufferPixelFormatTypeKey as String] = pixelFormat
+        a[kCVPixelBufferWidthKey as String] = width
+        a[kCVPixelBufferHeightKey as String] = height
+        if a[kCVPixelBufferIOSurfacePropertiesKey as String] == nil {
+            a[kCVPixelBufferIOSurfacePropertiesKey as String] = [String: Any]()
+        }
+        var outPool: CVPixelBufferPool?
+        guard CVPixelBufferPoolCreate(nil, nil, a as CFDictionary, &outPool) == kCVReturnSuccess,
+              let pool = outPool else {
+            throw InterpolationError.badConfiguration("Could not create a pixel buffer conversion pool.")
+        }
+        var newSession: VTPixelTransferSession?
+        guard VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &newSession) == noErr,
+              let session = newSession else {
+            throw InterpolationError.badConfiguration("Could not create a pixel transfer session.")
+        }
+        self.pool = pool
+        self.session = session
+    }
+
+    public func convert(_ buffer: CVPixelBuffer) throws -> CVPixelBuffer {
+        var out: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out) == kCVReturnSuccess, let out else {
+            throw InterpolationError.badConfiguration("Could not allocate a converted frame.")
+        }
+        let status = VTPixelTransferSessionTransferImage(session, from: buffer, to: out)
+        guard status == noErr else {
+            throw InterpolationError.badConfiguration("Could not convert a frame's pixel format (error \(status)).")
+        }
+        return out
+    }
+
+    deinit { VTPixelTransferSessionInvalidate(session) }
 }
 
 // MARK: - Target frame rate
@@ -174,10 +231,9 @@ public enum MotionBlurSupport {
 public final class MotionBlurStage {
     private let processor: VTFrameProcessor
     private let destPool: CVPixelBufferPool
-    private let convertPool: CVPixelBufferPool?
+    private let converter: PixelBufferConverter?
     private let sourceFormat: OSType?
     private let strength: Int
-    private let context = CIContext(options: nil)
     private var first = true
     private var previous: VTFrameProcessorFrame?
     private var current: VTFrameProcessorFrame?
@@ -195,7 +251,6 @@ public final class MotionBlurStage {
               ) else {
             throw InterpolationError.unsupportedMotionBlur
         }
-        let src = Self.toAny(config.sourcePixelBufferAttributes)
         let dst = Self.toAny(config.destinationPixelBufferAttributes)
         var fmt = PixelFormatAttribute.formats(from: config.sourcePixelBufferAttributes).first
         if fmt == 0 { fmt = nil }
@@ -209,21 +264,10 @@ public final class MotionBlurStage {
         destPool = pool
 
         if let fmt {
-            var a = src
-            a[kCVPixelBufferPixelFormatTypeKey as String] = fmt
-            a[kCVPixelBufferWidthKey as String] = width
-            a[kCVPixelBufferHeightKey as String] = height
-            if a[kCVPixelBufferIOSurfacePropertiesKey as String] == nil {
-                a[kCVPixelBufferIOSurfacePropertiesKey as String] = [String: Any]()
-            }
-            var convOut: CVPixelBufferPool?
-            guard CVPixelBufferPoolCreate(nil, nil, a as CFDictionary, &convOut) == kCVReturnSuccess,
-                  let convPool = convOut else {
-                throw InterpolationError.badConfiguration("Could not create a motion blur input pool.")
-            }
-            convertPool = convPool
+            converter = try PixelBufferConverter(attributes: config.sourcePixelBufferAttributes,
+                                                 width: width, height: height, pixelFormat: fmt)
         } else {
-            convertPool = nil
+            converter = nil
         }
 
         let p = VTFrameProcessor()
@@ -261,17 +305,8 @@ public final class MotionBlurStage {
 
     private func makeFrame(_ buffer: CVPixelBuffer, seconds: Double) throws -> VTFrameProcessorFrame {
         var b = buffer
-        if let fmt = sourceFormat, CVPixelBufferGetPixelFormatType(buffer) != fmt, let pool = convertPool {
-            var out: CVPixelBuffer?
-            guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out) == kCVReturnSuccess, let out else {
-                throw InterpolationError.badConfiguration("Could not allocate a motion blur input frame.")
-            }
-            let image = CIImage(cvPixelBuffer: buffer)
-            let w = CVPixelBufferGetWidth(out)
-            let h = CVPixelBufferGetHeight(out)
-            context.render(image, to: out, bounds: CGRect(x: 0, y: 0, width: w, height: h),
-                           colorSpace: CGColorSpaceCreateDeviceRGB())
-            b = out
+        if let fmt = sourceFormat, CVPixelBufferGetPixelFormatType(buffer) != fmt, let converter {
+            b = try converter.convert(buffer)
         }
         guard let f = VTFrameProcessorFrame(buffer: b,
                                             presentationTimeStamp: CMTime(seconds: seconds, preferredTimescale: 600)) else {

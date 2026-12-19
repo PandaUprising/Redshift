@@ -1,6 +1,5 @@
 import AVFoundation
 import CoreMedia
-import CoreImage
 import VideoToolbox
 
 // MARK: - Options
@@ -87,6 +86,8 @@ public struct InterpolationReport {
     public var speed: Double = 1.0
     public var motionBlurApplied: Bool = false
     public var warnings: [String] = []
+    /// Pipeline details for `redshift-cli --debug`.
+    public var debugLines: [String] = []
 
     public var isClean: Bool { droppedFrames == 0 }
     public var headline: String {
@@ -142,6 +143,8 @@ public final class Interpolator {
                     analysis knownAnalysis: SourceAnalysis? = nil,
                     progress: @escaping (Double) -> Void) async throws -> InterpolationReport {
         let started = Date()
+        var debugLines: [String] = []
+        var convertedForFRC = 0
 
         let speed = options.speed > 0 ? options.speed : 1.0
         let timeLapse = speed > 1.0001
@@ -214,6 +217,7 @@ public final class Interpolator {
                                                  scaleFactor: options.upscaleFactor)
             srStage = stage
             pixelFormat = stage.inputPixelFormat
+            debugLines.append("super resolution: input \(PixelFormatAttribute.name(stage.inputPixelFormat)), output \(PixelFormatAttribute.name(stage.outputPixelFormat))")
             upscaleFrame = { buffer, time in
                 try await stage.process(buffer: buffer, time: time)
             }
@@ -228,7 +232,7 @@ public final class Interpolator {
         var frcProcessor: VTFrameProcessor?
         var frcPool: CVPixelBufferPool?
         var frcSourceFormat: OSType?
-        var frcInputPool: CVPixelBufferPool?
+        var frcConverter: PixelBufferConverter?
         if doFRC {
             guard let config = VTFrameRateConversionConfiguration(
                 frameWidth: outputWidth,
@@ -260,25 +264,19 @@ public final class Interpolator {
             frcPool = pool
             // Super Resolution can output a different pixel format than the one
             // frame-rate conversion expects for its source frames. Convert the
-            // upscaled frames when they differ; handing the converter a foreign
-            // format produces garbled green/black frames.
+            // upscaled frames with a pixel transfer session when they differ;
+            // handing the converter a foreign format gives garbled green/black
+            // frames.
             if doUpscale, let fmt = frcSourceFormat {
-                var a: [String: Any] = [:]
-                for (k, v) in attrs { a[k] = v }
-                a[kCVPixelBufferPixelFormatTypeKey as String] = fmt
-                a[kCVPixelBufferWidthKey as String] = outputWidth
-                a[kCVPixelBufferHeightKey as String] = outputHeight
-                if a[kCVPixelBufferIOSurfacePropertiesKey as String] == nil {
-                    a[kCVPixelBufferIOSurfacePropertiesKey as String] = [String: Any]()
-                }
-                var inPool: CVPixelBufferPool?
-                guard CVPixelBufferPoolCreate(nil, nil, a as CFDictionary, &inPool) == kCVReturnSuccess,
-                      let made = inPool else {
-                    throw InterpolationError.badConfiguration("Could not create an interpolation input pool.")
-                }
-                frcInputPool = made
+                frcConverter = try PixelBufferConverter(attributes: attrs,
+                                                        width: outputWidth, height: outputHeight,
+                                                        pixelFormat: fmt)
             }
+            let expected = sourceFormats.map { PixelFormatAttribute.name($0) }.joined(separator: ",")
+            let target = frcSourceFormat.map { PixelFormatAttribute.name($0) } ?? "none"
+            debugLines.append("interpolation: FRC source formats [\(expected)], conversion target \(target)")
         }
+        debugLines.insert("reader: \(PixelFormatAttribute.name(pixelFormat))", at: 0)
         defer { frcProcessor?.endSession() }
 
         // MARK: Motion Blur (optional)
@@ -298,21 +296,6 @@ public final class Interpolator {
         #endif
         defer { _ = blurStage }
         let copiesAudio = abs(speed - 1) < 0.0001
-        let ciContext = CIContext(options: nil)
-
-        /// Renders a frame into the pixel format frame-rate conversion expects.
-        func convertForFRC(_ buffer: CVPixelBuffer, pool: CVPixelBufferPool) throws -> CVPixelBuffer {
-            var out: CVPixelBuffer?
-            guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out) == kCVReturnSuccess, let out else {
-                throw InterpolationError.badConfiguration("Could not allocate a frame for interpolation input.")
-            }
-            let image = CIImage(cvPixelBuffer: buffer)
-            let w = CVPixelBufferGetWidth(out)
-            let h = CVPixelBufferGetHeight(out)
-            ciContext.render(image, to: out, bounds: CGRect(x: 0, y: 0, width: w, height: h),
-                             colorSpace: CGColorSpaceCreateDeviceRGB())
-            return out
-        }
 
         // MARK: Output location
         if FileManager.default.fileExists(atPath: output.path) {
@@ -473,8 +456,9 @@ public final class Interpolator {
                 // The interpolator only accepts its own source pixel format.
                 if doFRC, let fmt = frcSourceFormat,
                    CVPixelBufferGetPixelFormatType(frameBuffer) != fmt,
-                   let pool = frcInputPool {
-                    frameBuffer = try convertForFRC(frameBuffer, pool: pool)
+                   let converter = frcConverter {
+                    frameBuffer = try converter.convert(frameBuffer)
+                    convertedForFRC += 1
                 }
 
                 // Stage 2: frame-rate conversion (or just emit the frame).
@@ -529,6 +513,8 @@ public final class Interpolator {
             }
             vIn.markAsFinished()
             report.motionBlurApplied = options.motionBlur
+            if doFRC { debugLines.append("interpolated input frames converted: \(convertedForFRC)") }
+            report.debugLines = debugLines
             report.sourceFrames = sourceFrames
             report.expectedFrames = sourceFrames + (mult - 1) * max(0, sourceFrames - 1)
             report.generatedFrames = report.outputFrames - sourceFrames

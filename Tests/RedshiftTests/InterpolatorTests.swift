@@ -563,16 +563,17 @@ final class InterpolatorTests: XCTestCase {
         let r = try await Interpolator().run(input: src, output: out,
                                              options: InterpolationOptions(multiplier: 2,
                                                                            upscaleFactor: scale)) { _ in }
-        XCTAssertEqual(r.sourceFrames, 20)
-        XCTAssertEqual(r.outputFrames, 39, "upscale + interpolate should still produce 2× frames")
-        XCTAssertEqual(r.outputWidth, 320 * scale)
-        XCTAssertEqual(r.outputHeight, 240 * scale)
+        let debug = r.debugLines.joined(separator: " | ")
+        XCTAssertEqual(r.sourceFrames, 20, debug)
+        XCTAssertEqual(r.outputFrames, 39, "upscale + interpolate should still produce 2× frames; \(debug)")
+        XCTAssertEqual(r.outputWidth, 320 * scale, debug)
+        XCTAssertEqual(r.outputHeight, 240 * scale, debug)
         let a = try await SourceProbe.analyse(out)
-        XCTAssertEqual(a.width, 320 * scale)
-        XCTAssertEqual(a.height, 240 * scale)
+        XCTAssertEqual(a.width, 320 * scale, debug)
+        XCTAssertEqual(a.height, 240 * scale, debug)
         let stats = try firstFrameStats(out)
-        XCTAssertLessThan(stats.greenShare, 0.6, "output looks like a garbled green frame")
-        XCTAssertGreaterThan(stats.variance, 20, "output frame is blank or black")
+        XCTAssertLessThan(stats.greenShare, 0.6, "output looks like a garbled green frame; \(debug)")
+        XCTAssertGreaterThan(stats.variance, 20, "output frame is blank or black; \(debug)")
     }
 
     func testMotionBlurKeepsFrameCount() async throws {

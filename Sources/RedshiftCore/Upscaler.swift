@@ -182,6 +182,8 @@ public final class SuperResolutionStage {
     }
 
     public private(set) var inputPixelFormat: OSType = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+    /// Pixel format of the frames this stage returns.
+    public private(set) var outputPixelFormat: OSType = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
     private let ops: [Op]
     private let context = CIContext(options: nil)
 
@@ -251,6 +253,10 @@ public final class SuperResolutionStage {
                     ?? inputPixelFormat
             }
             destAttrs = dst
+            if let v = dst[kCVPixelBufferPixelFormatTypeKey as String],
+               let f = PixelFormatAttribute.single(v) {
+                outputPixelFormat = f
+            }
             var poolOut: CVPixelBufferPool?
             guard CVPixelBufferPoolCreate(nil, nil, dst as CFDictionary, &poolOut) == kCVReturnSuccess,
                   let pool = poolOut else {

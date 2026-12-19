@@ -32,6 +32,7 @@ struct Args {
     var motionBlur = false
     var blurStrength = 50
     var capabilities = false
+    var debug = false
 }
 
 func die(_ message: String) -> Never {
@@ -61,6 +62,7 @@ func usage() -> Never {
       --overwrite           allow clobbering an existing output
       --list                print analysis and exit
       --capabilities        print what this Mac supports and exit
+      --debug               print pixel formats and pipeline details for the run
       --version             print the version and exit
     """)
     exit(0)
@@ -126,6 +128,7 @@ while i < raw.count {
     case "--overwrite": args.overwrite = true
     case "--list": args.listOnly = true
     case "--capabilities": args.capabilities = true
+    case "--debug": args.debug = true
     case "--version", "-v":
         print(cliVersion)
         exit(0)
@@ -263,6 +266,7 @@ for path in args.inputs {
         print("\n\(report.headline) at \(report.outputWidth)×\(report.outputHeight), \(Int(outSeconds.rounded())) fps in \(String(format: "%.1f", report.elapsedSeconds)) s  → \(outputURL.path)")
         if report.audioCopied { print("audio: copied without re-encode") }
         if report.motionBlurApplied { print("motion blur: on") }
+        if args.debug { for line in report.debugLines { print("debug: \(line)") } }
         if report.droppedFrames > 0 { print("warning: \(report.droppedFrames) frames dropped") }
         for w in report.warnings { print("note: \(w)") }
     } catch let e as InterpolationError {

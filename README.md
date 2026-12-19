@@ -190,6 +190,7 @@ swift build -c release
 | `--overwrite` | Replace an existing output; without it the CLI refuses |
 | `--list` | Print the analysis and exit, without doing work |
 | `--capabilities` | Print what this Mac supports (interpolation, Super Resolution, motion blur) and exit |
+| `--debug` | Print pipeline details after a run: pixel formats, conversion target and how many frames were converted |
 | `--version` | Print the version and exit |
 
 Exit codes: `0` when every file succeeded, `1` when a job failed, `2` for bad
@@ -207,6 +208,9 @@ arguments.
    which emits `multiplier − 1` interpolated frames between each pair of
    source frames. Time-lapse keeps every Nth source frame instead and skips
    interpolation; slow motion stretches the output timestamps.
+   When Super Resolution and interpolation both run and their pixel formats
+differ, each upscaled frame is converted with a `VTPixelTransferSession`
+first.
 3. **Blur (optional)** — when motion blur is on, the output frames pass through
    `VTMotionBlurConfiguration` with one frame of look-ahead and look-behind.
 4. **Write** — the output frames plus the original audio track are muxed out
