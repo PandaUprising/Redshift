@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: macos-latest
     permissions:
       contents: write   # needed to create the release tag
     steps:
@@ -48,9 +48,9 @@ jobs:
             python3 scripts/make_release.py --plan-only --bump "${{ github.event.inputs.release_type || 'patch' }}" --repo "${{ github.repository }}"
           fi
 
-      # macos-26 is the current arm64 runner (the same image as macos-latest)
-      # and ships Xcode 26, which has the macOS 26 SDK the motion blur code
-      # needs. Print the versions so failures are easy to read.
+      # macos-latest is the newest arm64 runner image (macOS 26 at the time of
+      # writing), and ships the current Xcode and macOS SDK the motion blur
+      # code needs. Print the versions so failures are easy to read.
       - name: Show toolchain versions
         run: |
           xcodebuild -version
