@@ -50,10 +50,10 @@ One engine, two front ends — a SwiftUI app and a CLI for batch jobs.
 
 ## Launch film
 
-An 18-second launch film for Redshift, drawn and scored from code. The app window
+A 24-second launch film for Redshift, drawn and scored from code. The app window
 and the clip in it are a drawn reconstruction, not a screen recording.
 
-https://github.com/user-attachments/assets/b09021f6-c085-4506-8b7d-3589cfa1d237
+https://github.com/user-attachments/assets/e18445aa-b386-4015-8a60-2b24d1013c81
 
 <p align="center">
   <img src="LaunchVideo/stills/01-hero.jpg" alt="Redshift title card" width="32%">
@@ -271,7 +271,7 @@ build.sh                   compile + bundle into Redshift.app
 VERSION                    current version number
 scripts/                   make_dmg.sh, make_release.py, make_fixtures.sh
 LaunchVideo/               launch film and stills, drawn from code (needs ffmpeg)
-  Launch.mp4               18 s, 1080p60, H.264 + AAC stereo
+  Launch.mp4               24 s, 1080p60, H.264 + AAC stereo
   film.py, covers.py, score.py   picture, artwork, original score
   stills/                  seven 1920x1080 JPG stills
   README.md                shot list, rebuild steps and limits

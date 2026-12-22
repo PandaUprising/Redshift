@@ -1,14 +1,15 @@
-"""Redshift launch film — 18.0 s, 1920x1080, 60 fps, drawn in code with Skia.
+"""Redshift launch film — 24.0 s, 1920x1080, 60 fps, drawn in code with Skia.
 
 Run (from the LaunchVideo folder):
-    python film.py still 1.2 5.9 9.3     # JPG stills in out/
-    python film.py sheet 0.1 2.4 6.0 9.6 12.6 15.0
+    python film.py still 2.6 8.0 12.5    # JPG stills in out/
+    python film.py sheet 0.1 3.6 8.4 13.2 16.8 20.4
     python film.py photos                # clean stills for the README in stills/
-    python film.py render                # out/picture.mp4 (H.264 CRF 15, bt709) via Cinetic stage.py
+    python film.py render                # out/picture.mp4 (H.264 CRF 19, bt709) via Cinetic stage.py
     python film.py final                 # mixes audio/score.wav -> Launch.mp4 at -14.5 LUFS
 
 Visual rule: cyan star = frame before, orange star = frame after, white star = the new
 frame made in between. Every shot repeats it. 100 BPM: beat 0.6 s, bar 2.4 s.
+Six shots, 10 bars: cuts at 3.6, 8.4, 13.2, 16.8 and 20.4 s (every cut on a beat).
 
 A drawn reconstruction, not a screen recording. The app window and the clip in the
 viewport are redrawn/synthetic.
@@ -38,11 +39,15 @@ K.ASSETS = HERE / "assets"
 OUT = HERE / "out"
 STILLS = HERE / "stills"
 
-SECONDS, FPS = 18.0, 60
+SECONDS, FPS = 24.0, 60
 F_TOTAL = int(round(SECONDS * FPS))
 BEAT = 0.6
-CUTS_T = [0.0, 2.4, 6.0, 9.6, 12.6, 15.0]
+# six shots; every cut sits on a beat (1.2 s grid), 10 bars at 100 BPM
+SHOT_T = [0.0, 3.6, 8.4, 13.2, 16.8, 20.4]      # title, ladder, app, blur+speed, CLI, end card
+SHOT_DUR = [3.6, 4.8, 4.8, 3.6, 3.6, 3.6]
+CUTS_T = SHOT_T
 CUTS = [int(round(t * FPS)) for t in CUTS_T]
+FADE_T0 = SECONDS - 0.95                         # 23.05: end card fades to black in 0.9 s
 
 # photo flags (set by `photos`, documented in the README)
 SILENT_COPY = False     # hide editorial headlines and captions
@@ -53,7 +58,7 @@ AC = {
     "space": {"primary": (86, 224, 244), "light": (186, 244, 255), "glow1": (36, 92, 210), "glow2": (104, 58, 198)},
     "ember": {"primary": (255, 138, 64), "light": (255, 194, 146), "glow1": (214, 84, 48), "glow2": (128, 56, 150)},
 }
-SWEEPS = [(2.4, "ember"), (6.0, "space"), (9.6, "ember"), (12.6, "space"), (15.0, "ember")]
+SWEEPS = [(3.6, "ember"), (8.4, "space"), (13.2, "ember"), (16.8, "space"), (20.4, "ember")]
 SWEEP_DUR = 0.9
 
 
@@ -97,23 +102,28 @@ def beat_pulse(t, t0, tau=0.22):
     return max(0.0, 1 - (t - t0) / tau)
 
 
-# =================================================================== shot 1 (0.0-2.4): title lockup
+# =================================================================== shot 1 (0.0-3.6): title lockup
+
+SS_T0, SS_DUR = 1.40, 0.80              # shooting star 1.40 - 2.20 s
+T_PULSE = 1.70                          # white star pulse + ring
+T_BLOOM = 2.45                          # soft light bloom across the lockup
 
 
 def draw_title(c, t, acc):
+    lt = t - SHOT_T[0]
     draw_bg(c, acc, t, base=(8, 9, 18), strength=1.0, bg_image="backdrop_2x.png", bg_alpha=0.20)
     starfield(c, t, n=84, seed=11, avoid=lambda x, y: 240 < x < 1680 and 180 < y < 820)
     c.save()
-    push = 1.0 + 0.030 * ease(c01(t / 2.4))
+    push = 1.0 + 0.030 * ease(c01(lt / SHOT_DUR[0]))
     c.translate(960, 480)
     c.scale(push, push)
     c.translate(-960, -480)
 
-    # a shooting star crosses the sky during the hold (1.02 - 1.78 s)
-    if 1.0 <= t <= 1.82:
-        sp = ease(c01((t - 1.02) / 0.72))
+    # a shooting star crosses the sky during the hold (1.50 - 2.40 s)
+    if SS_T0 - 0.02 <= lt <= SS_T0 + SS_DUR + 0.06:
+        sp = ease(c01((lt - SS_T0) / SS_DUR))
         sx0, sy0 = mix(300, 820, sp), mix(120, 232, sp)
-        ca = min(1.0, (t - 1.0) / 0.12) * min(1.0, (1.82 - t) / 0.16)
+        ca = min(1.0, (lt - (SS_T0 - 0.02)) / 0.14) * min(1.0, (SS_T0 + SS_DUR + 0.06 - lt) / 0.20)
         tail = linear((sx0 - 120, sy0 - 34), (sx0, sy0), [(PURE_WHITE, 0.62 * ca, 0.0), (PURE_WHITE, 0.04 * ca, 1.0)])
         c.save()
         c.translate(sx0, sy0)
@@ -131,7 +141,8 @@ def draw_title(c, t, acc):
     rot_c = -pi / 2 + 0.06 * sin(t * 2.1 + 0.6)
     rot_o = -pi / 2 + 0.06 * sin(t * 1.9 + 2.1)
     rot_w = -pi / 2 + 0.07 * sin(t * 1.8)
-    wave = sin(pi * c01((t - 1.2) / 0.52)) if t >= 1.2 else 0.0
+    wave = sin(pi * c01((lt - T_PULSE) / 0.62)) if lt >= T_PULSE else 0.0
+    bloom = sin(pi * c01((lt - T_BLOOM) / 0.70)) if lt >= T_BLOOM else 0.0
     # light trails
     for x0, x1, col, a in ((cx_l + 34, 960 - 60, CYAN, 0.55 * slide), (960 + 62, cx_r - 56, ORANGE, 0.55 * slide)):
         if x1 > x0 + 6:
@@ -139,15 +150,18 @@ def draw_title(c, t, acc):
             rrect(c, x0, cy - 4, x1 - x0, 8, 4, shader=sh)
 
     bt = c01((t + 0.06) / 0.5)
-    sc = (0.74 + 0.26 * spring(bt)) * (1.0 + 0.055 * wave)
+    sc = (0.74 + 0.26 * spring(bt)) * (1.0 + 0.055 * wave + 0.06 * bloom)
     burst = max(0.0, 1 - t / 0.75) ** 2
     glow(c, 960, cy, 360, PURE_WHITE, 0.22 + 0.26 * burst + 0.10 * wave)
+    if bloom > 0.004:
+        glow(c, 960, cy, 640, PURE_WHITE, 0.20 * bloom)
     glow(c, cx_l, cy, 190, CYAN, 0.24)
     glow(c, cx_r, cy, 240, ORANGE, 0.24)
-    draw_star(c, cx_l, cy, 60, CYAN, halo=0.42, halo_col=CYAN, rot=rot_c, scale=1.0 + 0.10 * wave)
-    draw_star(c, cx_r, cy, 96, ORANGE, halo=0.42, halo_col=ORANGE, rot=rot_o, scale=1.0 + 0.08 * wave)
+    draw_star(c, cx_l, cy, 60, CYAN, halo=0.42, halo_col=CYAN, rot=rot_c, scale=1.0 + 0.10 * wave + 0.07 * bloom)
+    draw_star(c, cx_r, cy, 96, ORANGE, halo=0.42, halo_col=ORANGE, rot=rot_o, scale=1.0 + 0.08 * wave + 0.07 * bloom)
     ripple(c, 960, cy0, c01(t / 0.55), PURE_WHITE, 40, 230, 0.45 * burst, 2.6)
-    ripple(c, 960, cy0, c01((t - 1.2) / 0.62), PURE_WHITE, 70, 250, 0.40, 2.0)
+    ripple(c, 960, cy0, c01((lt - T_PULSE) / 0.72), PURE_WHITE, 70, 250, 0.40, 2.0)
+    ripple(c, 960, cy0, c01((lt - T_BLOOM) / 0.80), PURE_WHITE, 90, 320, 0.42, 2.2)
     draw_star(c, 960, cy, 104, PURE_WHITE, halo=0.36, scale=sc, core=PURE_WHITE, rot=rot_w)
 
     a0 = mix(0.40, 1.0, span(t, 0.0, 0.28))
@@ -160,9 +174,11 @@ def draw_title(c, t, acc):
     c.restore()
 
 
-# =================================================================== shot 2 (2.4-6.0): the frame ladder
+# =================================================================== shot 2 (3.6-8.4): the frame ladder
 
-LADDER_T = [0.0, 0.6, 1.8]            # 2.4, 3.0, 4.2 s
+LADDER_DUR = 4.8
+T_STEP = 4.0                           # 7.60 s: custom stepper lands, white stars wave
+LADDER_T = [0.0, 0.80, 2.30]           # 3.6, 4.4, 5.9 s: 2x -> 4x -> 8x
 LADDER_NW = [1, 3, 7]                  # white stars between cyan and orange
 LADDER_FACTOR = ["2×", "4×", "8×"]
 LADDER_FPS = ["24 fps  →  48 fps", "24 fps  →  96 fps", "24 fps  →  192 fps"]
@@ -183,7 +199,7 @@ def white_slot(stage, slot):
 
 
 def draw_ladder(c, t, acc):
-    lt = t - 2.4
+    lt = t - SHOT_T[1]
     draw_bg(c, acc, t, base=(9, 9, 18), strength=1.0, bg_image="backdrop_4x.png", bg_alpha=0.14)
     starfield(c, t, n=72, seed=23, alpha=0.75, avoid=lambda x, y: 200 < x < 1720 and 280 < y < 880)
     ha, hr = head_arrive(lt)
@@ -198,7 +214,7 @@ def draw_ladder(c, t, acc):
 
     cy = 420
     c.save()
-    push = 1.0 + 0.022 * ease(c01(lt / 3.6))
+    push = 1.0 + 0.022 * ease(c01(lt / LADDER_DUR))
     c.translate(960, 520)
     c.scale(push, push)
     c.translate(-960, -520)
@@ -227,7 +243,7 @@ def draw_ladder(c, t, acc):
             if sc <= 0.02:
                 continue
             sc *= 1.0 + 0.045 * sin(lt * 4.0 + j * 0.75)          # gentle breathing
-            wv = sin(pi * c01((lt - 3.0 - 0.05 * j) / 0.36)) if lt >= 3.0 else 0.0
+            wv = sin(pi * c01((lt - T_STEP - 0.05 * j) / 0.36)) if lt >= T_STEP else 0.0
             sc *= 1.0 + 0.20 * wv                                  # wave when the stepper lands
             x = 960 + ws[0]
             glow(c, x, cy, ws[1] * 2.5, PURE_WHITE, (0.26 + 0.22 * wv) * min(1.0, sc))
@@ -235,16 +251,16 @@ def draw_ladder(c, t, acc):
             rp = c01((lt - t0 - 0.05 - 0.035 * j) / 0.42)
             ripple(c, x, cy, rp, PURE_WHITE, ws[1] * 0.8, ws[1] * 2.1, 0.5, 2.4)
             if wv > 0.01:
-                ripple(c, x, cy, c01((lt - 3.0 - 0.05 * j) / 0.46), PURE_WHITE, ws[1] * 0.8, ws[1] * 2.4, 0.45, 2.2)
+                ripple(c, x, cy, c01((lt - T_STEP - 0.05 * j) / 0.46), PURE_WHITE, ws[1] * 0.8, ws[1] * 2.4, 0.45, 2.2)
     else:
         ws = white_slot(0, 3)
-        wv0 = sin(pi * c01((lt - 3.0) / 0.36)) if lt >= 3.0 else 0.0
+        wv0 = sin(pi * c01((lt - T_STEP) / 0.36)) if lt >= T_STEP else 0.0
         sc0 = (0.86 + 0.14 * spring(c01((lt + 0.08) / 0.4))) * (1.0 + 0.045 * sin(lt * 4.0)) * (1.0 + 0.20 * wv0)
         draw_star(c, 960 + ws[0], cy, ws[1], PURE_WHITE, halo=0.30 + 0.2 * wv0, scale=sc0, core=PURE_WHITE)
 
     # endpoint stars
     e_sc = 1.0 + 0.035 * sin(lt * 4.6)
-    wv_e = sin(pi * c01((lt - 3.0) / 0.40)) if lt >= 3.0 else 0.0
+    wv_e = sin(pi * c01((lt - T_STEP) / 0.40)) if lt >= T_STEP else 0.0
     glow(c, left_x, cy, 200, CYAN, 0.22)
     glow(c, right_x, cy, 250, ORANGE, 0.22)
     draw_star(c, left_x, cy, 58, CYAN, halo=0.40, halo_col=CYAN, scale=e_sc * (1.0 + 0.10 * wv_e),
@@ -254,8 +270,8 @@ def draw_ladder(c, t, acc):
 
     # factor readout crossfades on each stage change
     fade = 1.0 if k == 0 else ease(c01((lt - t0) / 0.26))
-    step_in = ease_out(c01((lt - 3.0) / 0.32))
-    readout_out = 1 - c01((lt - 3.0) / 0.2)
+    step_in = ease_out(c01((lt - T_STEP) / 0.32))
+    readout_out = 1 - c01((lt - T_STEP) / 0.2)
 
     def factor_block(idx, a, dy=0.0):
         if a <= 0.004:
@@ -272,7 +288,7 @@ def draw_ladder(c, t, acc):
     if step_in > 0.004:
         py = 694
         px, pw, ph = 960 - 178, 356, 94
-        sc = 0.86 + 0.14 * spring(c01((lt - 3.0) / 0.36))
+        sc = 0.86 + 0.14 * spring(c01((lt - T_STEP) / 0.36))
         c.save()
         c.translate(960, py)
         c.scale(sc, sc)
@@ -288,18 +304,21 @@ def draw_ladder(c, t, acc):
     c.restore()
 
 
-# =================================================================== shot 3 (6.0-9.6): the app
+# =================================================================== shot 3 (8.4-13.2): the app
 
 WX, WY, WW, WH = 320, 150, 1280, 772
 SIDEBAR_W = 318
 SX0, SX1 = WX + 28, WX + SIDEBAR_W - 28       # 348 .. 610
 VIEW_X, VIEW_Y, VIEW_W, VIEW_H = 664, 236, 884, 497
 
-T_DROP = 0.30          # 6.30 clip lands in the queue
-T_TILE = 1.20          # 7.20 the 4x tile is pressed
-T_GO = 2.40            # 8.40 Interpolate is pressed
-T_RUN = 0.70           # 0.62 s interpolation run
-T_DONE = T_GO + 0.10 + T_RUN   # 9.20 result is ready (within the run timing below)
+APP_DUR = 4.8
+T_DROP = 0.40          # 8.80 clip lands in the queue
+T_TILE = 1.50          # 9.90 the 4x tile is pressed
+T_GO = 3.00            # 11.40 Interpolate is pressed
+T_RUN = 0.85           # 0.85 s interpolation run
+T_DONE = T_GO + 0.10 + T_RUN   # 12.35 result is ready (within the run timing below)
+COMET_T0 = SHOT_T[2] + 0.05    # 8.45: comet starts crossing the viewport
+COMET_DUR = T_DONE - 0.10      # 3.85 s travel, arrives as the wipe finishes
 
 
 def _ui_label(c, s, x, y, alpha=0.45):
@@ -334,8 +353,8 @@ def _draw_clip_content(c, t, quantized, half_rect, view_rect):
     def u_at(tt, quant):
         if quant:
             tq = np.floor(tt * fps_q) / fps_q
-            return c01((tq - 6.05) / 3.1)
-        return c01((tt - 6.05) / 3.1)
+            return c01((tq - COMET_T0) / COMET_DUR)
+        return c01((tt - COMET_T0) / COMET_DUR)
 
     def star_at(u):
         lx, ly = _clip_path(c01(u))
@@ -360,7 +379,7 @@ def _draw_clip_content(c, t, quantized, half_rect, view_rect):
 
 
 def draw_app(c, t, acc):
-    lt = t - 6.0
+    lt = t - SHOT_T[2]
     draw_bg(c, acc, t, base=(8, 9, 18), strength=0.95, bg_image="backdrop_2x.png", bg_alpha=0.12)
     starfield(c, t, n=64, seed=37, alpha=0.6, avoid=lambda x, y: 220 < x < 1700 and 110 < y < 960)
     ha, hr = head_arrive(lt)
@@ -370,7 +389,7 @@ def draw_app(c, t, acc):
     c.save()
     pin = ease_out(c01(lt / 0.45))
     c.translate(0, (1 - pin) * 14)
-    push = 1.0 + 0.022 * ease(c01(lt / 3.6))
+    push = 1.0 + 0.022 * ease(c01(lt / APP_DUR))
     c.translate(WX + WW / 2, WY + WH / 2)
     c.scale(push, push)
     c.translate(-(WX + WW / 2), -(WY + WH / 2))
@@ -439,7 +458,7 @@ def draw_app(c, t, acc):
         if i == selected and lt >= T_TILE and lt < T_TILE + 0.24:
             sel = ease(c01((lt - T_TILE) / 0.24))
         hover = 1.0 if i == 1 else 0.0
-        hover_a = hover * span(lt, 0.86, 0.94) * (1 - span(lt, T_TILE - 0.02, T_TILE + 0.08))
+        hover_a = hover * span(lt, T_TILE - 0.36, T_TILE - 0.24) * (1 - span(lt, T_TILE - 0.02, T_TILE + 0.08))
         sc = 1.0 - 0.05 * (press_t if i == 1 else 0.0)
         c.save()
         c.translate(tcx, tcy)
@@ -487,7 +506,7 @@ def draw_app(c, t, acc):
     running = T_GO <= lt < T_DONE
     done = lt >= T_DONE
     prog = ease(c01((lt - T_GO - 0.08) / T_RUN))
-    hover_go = span(lt, 2.06, 2.20) * (1 - span(lt, T_GO - 0.02, T_GO + 0.08))
+    hover_go = span(lt, T_GO - 0.34, T_GO - 0.20) * (1 - span(lt, T_GO - 0.02, T_GO + 0.08))
     c.save()
     bsc = 1.0 - 0.04 * go_click
     c.translate(bcx, bcy)
@@ -533,6 +552,12 @@ def draw_app(c, t, acc):
     circle(c, wipe_x, VIEW_Y + VIEW_H / 2, 21, stroke=PURE_WHITE, alpha=0.85, sw=2.0)
     icon(c, "prev", wipe_x - 6, VIEW_Y + VIEW_H / 2, 12, PURE_WHITE, 0.85)
     icon(c, "next", wipe_x + 7, VIEW_Y + VIEW_H / 2, 12, PURE_WHITE, 0.85)
+    # gentle accent flash over the preview when 4x is picked and when the run is done
+    tile_flash = sin(pi * c01((lt - T_TILE) / 0.45)) if lt >= T_TILE else 0.0
+    done_flash = sin(pi * c01((lt - T_DONE) / 0.45)) if lt >= T_DONE else 0.0
+    pv_flash = max(0.22 * tile_flash, 0.20 * done_flash)
+    if pv_flash > 0.004:
+        glow(c, VIEW_X + VIEW_W / 2, VIEW_Y + VIEW_H / 2, 560, acc["primary"], pv_flash)
     # labels
     ly_l = VIEW_Y + 30
     lw = 86
@@ -563,7 +588,7 @@ def draw_app(c, t, acc):
     icon(c, "prev", tcx - 158, tcy, 15, PURE_WHITE, 0.82)
     icon(c, "play", tcx - 112, tcy, 17, PURE_WHITE, 0.95)
     icon(c, "next", tcx - 66, tcy, 15, PURE_WHITE, 0.82)
-    u_play = c01((t - 6.05) / 3.1)
+    u_play = c01((t - COMET_T0) / COMET_DUR)
     progress_bar(c, tcx + 60, tcy, 110, u_play, acc["primary"], alpha=0.95, knob=5.0, height=4.0)
 
     # result line under the viewport
@@ -578,13 +603,13 @@ def draw_app(c, t, acc):
     if not HIDE_CURSOR:
         ca = 0.95
         cs = 1.2
-        if lt < 0.55:
-            q = ease_out(c01(lt / 0.32))
+        if lt < T_DROP + 0.34:
+            q = ease_out(c01(lt / (T_DROP + 0.04)))
             px, py = mix(1090, 479, q), mix(690, 350, q)
             # the clip being dragged to the queue
-            ga = 1 - ease(c01((lt - 0.24) / 0.08))
+            ga = 1 - ease(c01((lt - T_DROP + 0.06) / 0.08))
             if ga > 0.004:
-                gsc = mix(1.0, 0.84, ease(c01(lt / 0.30)))
+                gsc = mix(1.0, 0.84, ease(c01(lt / T_DROP)))
                 gcx, gcy = px + 118, py + 6
                 c.save()
                 c.translate(gcx, gcy)
@@ -600,17 +625,17 @@ def draw_app(c, t, acc):
                 text(c, "stars_24fps.mp4", gcx - 34, gcy - 7, 15, weight=600, col=WHITE, alpha=0.95 * ga, align="l")
                 text(c, "Drop to add", gcx - 34, gcy + 13, 13, weight=500, col=acc["light"], alpha=0.8 * ga, align="l")
                 c.restore()
-        elif lt < 1.42:
-            q = ease(c01((lt - 0.55) / 0.36))
+        elif lt < T_TILE + 0.24:
+            q = ease(c01((lt - (T_DROP + 0.34)) / 0.45))
             px, py = mix(479, tile_cx[1] - 2, q), mix(350, tile_y + TH / 2 - 2, q)
             hover_go = beat_pulse(lt, T_TILE, 0.2)
             cs = 1.2 - 0.16 * hover_go
-        elif lt < 2.36:
-            q = ease(c01((lt - 1.42) / 0.72))
+        elif lt < T_GO - 0.28:
+            q = ease(c01((lt - (T_TILE + 0.24)) / (T_GO - 0.28 - T_TILE - 0.24)))
             px, py = mix(tile_cx[1] - 2, bcx - 4, q), mix(tile_y + TH / 2 - 2, bcy - 2, q)
             cs = 1.2 - 0.18 * beat_pulse(lt, T_GO, 0.2)
         else:
-            q = ease_out(c01((lt - 2.36) / 0.5))
+            q = ease_out(c01((lt - (T_GO - 0.28)) / 0.5))
             px, py = mix(bcx - 4, bcx + 14, q), mix(bcy - 2, bcy + 12, q)
             cs = 1.2 - 0.18 * beat_pulse(lt, T_GO, 0.2)
         cursor(c, px, py, cs, ca)
@@ -620,15 +645,16 @@ def draw_app(c, t, acc):
     c.restore()
 
 
-# =================================================================== shot 4 (9.6-12.6): motion blur + slow motion
+# =================================================================== shot 4 (13.2-16.8): motion blur + slow motion
 
-T_SWITCH = 0.60        # 10.2 motion blur switched on
-T_DRAG0, T_DRAG1 = 0.90, 1.45    # 10.5 - 11.05 strength dragged 20 -> 62
-T_SPEED = 1.80         # 11.4 0.5x selected
+BLUR_DUR = 3.6
+T_SWITCH = 0.75        # 13.95 motion blur switched on
+T_DRAG0, T_DRAG1 = 1.10, 1.75    # 14.30 - 14.95 strength dragged 20 -> 62
+T_SPEED = 2.20         # 15.40 0.5x selected
 
 
 def draw_blur_speed(c, t, acc):
-    lt = t - 9.6
+    lt = t - SHOT_T[3]
     draw_bg(c, acc, t, base=(9, 9, 18), strength=1.0, bg_image="backdrop_4x.png", bg_alpha=0.13)
     starfield(c, t, n=66, seed=41, alpha=0.65, avoid=lambda x, y: 140 < x < 1790 and 180 < y < 930)
     ha, hr = head_arrive(lt)
@@ -662,7 +688,7 @@ def draw_blur_speed(c, t, acc):
     for i in range(34):
         circle(c, px + xs[i], py + ys[i], rs[i], fill=(212, 226, 255), alpha=base[i] * 0.75)
     # the comet: oscillates gently along an arc
-    tau = 0.50 + 0.22 * sin((t - 9.6) * 1.25)
+    tau = 0.50 + 0.22 * sin((t - SHOT_T[3]) * 1.25)
     span_tau = mix(0.030, 0.36, s_val * on_amt)          # trail length in tau units
     n_g = int(round(mix(1, 15, on_amt)))                 # ghost count
     if on_amt > 0.01 and n_g > 1:
@@ -756,12 +782,12 @@ def draw_blur_speed(c, t, acc):
     # ---------------- cursor
     if not HIDE_CURSOR:
         cs = 1.2
-        if lt < 0.60:
-            q = ease_out(c01((lt - 0.04) / 0.40))
+        if lt < T_SWITCH:
+            q = ease_out(c01((lt - 0.06) / 0.52))
             px_c, py_c = mix(690, sw_x + 36, q), mix(760, sw_cy, q)
             cs = 1.2 - 0.16 * beat_pulse(lt, T_SWITCH, 0.2)
         elif lt < T_DRAG0:
-            q = ease(c01((lt - 0.62) / 0.26))
+            q = ease(c01((lt - T_SWITCH - 0.02) / (T_DRAG0 - T_SWITCH - 0.04)))
             px_c, py_c = mix(sw_x + 36, sl_x0 + (sl_x1 - sl_x0) * 0.20, q), mix(sw_cy, sl_y, q)
         elif lt <= T_DRAG1:
             px_c, py_c = kx, sl_y
@@ -778,13 +804,19 @@ def draw_blur_speed(c, t, acc):
         ripple(c, seg_x + seg_w3 * 1.5, seg_y + seg_h / 2, c01((lt - T_SPEED) / 0.42), acc["light"], 10, 58, 0.6, 2.4)
 
 
-# =================================================================== shot 5 (12.6-15.0): on-device + CLI
+# =================================================================== shot 5 (16.8-20.4): on-device + CLI
+
+TYPE_T0, TYPE_DUR = 0.15, 0.80          # 16.95 - 17.75 typing
+OUT_T = [1.30, 1.65, 2.00]              # 18.10, 18.45, 18.80 output lines
+ROW_T = [0.0, 0.72, 1.42]               # 16.8, 17.52, 18.22 reason rows
+TOOL_T = 1.95                           # 18.75 VideoToolbox line
+PROMPT_T0 = 2.35                        # 19.15 fresh prompt
 
 CMD = "redshift stars_24fps.mp4 --factor 4 --blur 60"
 
 
 def draw_offline(c, t, acc):
-    lt = t - 12.6
+    lt = t - SHOT_T[4]
     draw_bg(c, acc, t, base=(8, 9, 18), strength=1.0, bg_image="backdrop_8x.png", bg_alpha=0.12)
     starfield(c, t, n=66, seed=47, alpha=0.62, avoid=lambda x, y: 140 < x < 1800 and 110 < y < 900)
     ha, hr = head_arrive(lt)
@@ -799,6 +831,12 @@ def draw_offline(c, t, acc):
         circle(c, tx + 34 + i * 22, ty + 27, 6.5, fill=col, alpha=0.9)
     text(c, "redshift — zsh", tx + tw / 2, ty + 27, 16, weight=500, col=WHITE, alpha=0.5)
     line(c, tx, ty + 54, tx + tw, ty + 54, WHITE, 0.08, 1.2, cap="butt")
+    line_flash = 0.0
+    for t_line in OUT_T:
+        if lt >= t_line:
+            line_flash = max(line_flash, sin(pi * c01((lt - t_line) / 0.30)))
+    if line_flash > 0.004:
+        glow(c, tx + tw / 2, ty + th / 2, 600, acc["primary"], 0.20 * line_flash)
 
     mx = tx + 44
     y0 = ty + 130
@@ -807,21 +845,21 @@ def draw_offline(c, t, acc):
     # prompt + typing command
     text(c, "$", mx, y0, fs, col=acc["primary"], alpha=0.95, mono=True, align="l")
     cmd_w_full = K.text_width(CMD, fs, 500, False, 0.0, True)
-    n_typed = int(round(len(CMD) * c01((lt - 0.12) / 0.60)))
+    n_typed = int(round(len(CMD) * c01((lt - TYPE_T0) / TYPE_DUR)))
     typed = CMD[:n_typed]
     cmd_x = mx + 34
     text(c, typed, cmd_x, y0, fs, weight=500, col=WHITE, alpha=0.94, mono=True, align="l")
-    typing = 0.12 <= lt < 0.74
+    typing = TYPE_T0 <= lt < TYPE_T0 + TYPE_DUR
     # block cursor on line 0 while typing, then new prompt cursor on the last line
     tw_typed = K.text_width(typed, fs, 500, False, 0.0, True)
-    if typing or (lt < 1.2 and lt >= 0.74 and (t * 2) % 1 < 0.55):
+    if typing or (lt < OUT_T[0] + 0.10 and lt >= TYPE_T0 + TYPE_DUR and (t * 2) % 1 < 0.55):
         rrect(c, cmd_x + tw_typed + 6, y0 - 15, 12, 30, 2, fill=acc["primary"], alpha=0.85 if typing else 0.55)
 
-    # output lines arrive on the beat (13.8, 14.1, 14.4 s)
+    # output lines arrive on the beat (18.10, 18.45, 18.80 s)
     for idx, (t_line, s_line, pre, pcol, ac) in enumerate((
-        (1.2, "stars_24fps_4x.mov", "→", acc["primary"], 0.92),
-        (1.5, "24 → 96 fps · HEVC · audio copied", None, None, 0.72),
-        (1.8, "motion blur 60 · on-device · 8.2 s", None, None, 0.56),
+        (OUT_T[0], "stars_24fps_4x.mov", "→", acc["primary"], 0.92),
+        (OUT_T[1], "24 → 96 fps · HEVC · audio copied", None, None, 0.72),
+        (OUT_T[2], "motion blur 60 · on-device · 8.2 s", None, None, 0.56),
     ), start=1):
         a = span(lt, t_line, t_line + 0.24)
         if a > 0.004:
@@ -833,7 +871,7 @@ def draw_offline(c, t, acc):
             text(c, s_line, x, yy, fs, weight=500, col=WHITE, alpha=ac * a, mono=True, align="l")
 
     # fresh prompt + blinking cursor
-    p_a = span(lt, 2.05, 2.28)
+    p_a = span(lt, PROMPT_T0, PROMPT_T0 + 0.23)
     if p_a > 0.004:
         py = y0 + lh * 4
         text(c, "$", mx, py, fs, col=acc["primary"], alpha=0.95 * p_a, mono=True, align="l")
@@ -848,7 +886,6 @@ def draw_offline(c, t, acc):
     ]
     ix, icx = 1136, 1168
     ic_y = [350, 520, 690]
-    ROW_T = [0.0, 0.64, 1.26]                 # 12.6, 13.24, 13.86 s
     for i, (ic_name, title, sub) in enumerate(rows):
         rt = ROW_T[i]
         if i == 0:
@@ -870,21 +907,21 @@ def draw_offline(c, t, acc):
         text(c, title, ix + 92, yy - 13, 30, weight=650, col=WHITE, alpha=0.96 * a, align="l")
         text(c, sub, ix + 92, yy + 21, 19, weight=500, col=WHITE, alpha=0.58 * a, align="l")
         c.restore()
-    a4 = span(lt, 1.70, 1.98)
+    a4 = span(lt, TOOL_T, TOOL_T + 0.28)
     text(c, "VideoToolbox VTFrameProcessor", ix + 4, 800, 18, weight=650, col=acc["light"], alpha=0.78 * a4, align="l",
          tracking=0.02)
     caption(c, "Everything runs on Apple silicon.", ix + 4, 832, 17, alpha=0.45 * a4, align="l")
 
 
-# =================================================================== shot 6 (15.0-18.0): end card
+# =================================================================== shot 6 (20.4-24.0): end card
 
 
 def draw_end(c, t, acc):
-    lt = t - 15.0
+    lt = t - SHOT_T[5]
     draw_bg(c, acc, t, base=(9, 8, 17), strength=1.05, bg_image="backdrop_icon.png", bg_alpha=0.30)
     starfield(c, t, n=84, seed=31, alpha=0.65, avoid=lambda x, y: 480 < x < 1440 and 120 < y < 860)
     c.save()
-    push = 1.0 + 0.02 * ease(c01(lt / 2.7))
+    push = 1.0 + 0.02 * ease(c01(lt / 3.3))
     c.translate(960, 520)
     c.scale(push, push)
     c.translate(-960, -520)
@@ -925,22 +962,22 @@ def scene(t, frame):
     c.save()
     c.resetMatrix()
     acc = accent(t)
-    if t < 2.4:
+    if t < SHOT_T[1]:
         draw_title(c, t, acc)
-    elif t < 6.0:
+    elif t < SHOT_T[2]:
         draw_ladder(c, t, acc)
-    elif t < 9.6:
+    elif t < SHOT_T[3]:
         draw_app(c, t, acc)
-    elif t < 12.6:
+    elif t < SHOT_T[4]:
         draw_blur_speed(c, t, acc)
-    elif t < 15.0:
+    elif t < SHOT_T[5]:
         draw_offline(c, t, acc)
     else:
         draw_end(c, t, acc)
     c.restore()
     rgb = grab()
-    if t > 17.05:
-        k = 1 - ease(c01((t - 17.05) / 0.9))
+    if t > FADE_T0:
+        k = 1 - ease(c01((t - FADE_T0) / 0.9))
         rgb = (rgb.astype(np.float32) * k).astype(np.uint8)
     return rgb
 
@@ -974,13 +1011,13 @@ def cmd_sheet(times, name="sheet.jpg", cols=3):
 
 
 PHOTOS = [
-    ("01-hero.jpg", 1.75, False, False),
-    ("02-interpolation.jpg", 5.85, True, True),
-    ("03-app.jpg", 9.35, True, True),
-    ("04-motion-blur.jpg", 11.20, True, True),
-    ("05-slow-motion.jpg", 12.15, True, True),
-    ("06-cli.jpg", 14.88, True, True),
-    ("07-end-card.jpg", 16.30, False, False),
+    ("01-hero.jpg", 3.30, False, False),          # title, after the bloom, before the cut
+    ("02-interpolation.jpg", 8.05, True, True),   # ladder, stepper + 8x
+    ("03-app.jpg", 12.95, True, True),            # app, Done state, after the result flash
+    ("04-motion-blur.jpg", 15.13, True, True),    # blur on, Strength 62, still 1x
+    ("05-slow-motion.jpg", 16.15, True, True),    # 0.5x, 00:06 -> 00:12
+    ("06-cli.jpg", 19.52, True, True),            # CLI output + reasons + prompt
+    ("07-end-card.jpg", 21.70, False, False),     # end card
 ]
 
 
