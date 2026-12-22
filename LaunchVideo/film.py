@@ -1007,7 +1007,7 @@ def cmd_render():
     out = OUT / "picture.mp4"
     if out.exists():
         out.unlink()
-    st.render(scene, str(out), SECONDS, fps=FPS, samples=1, threads=2, cuts=CUTS, crf=15,
+    st.render(scene, str(out), SECONDS, fps=FPS, samples=1, threads=2, cuts=CUTS, crf=19,
               cache=str(OUT / "parts"), inputs=_inputs(), revision="take-1")
     print(out)
 

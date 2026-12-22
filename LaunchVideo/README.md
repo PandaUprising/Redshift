@@ -3,7 +3,7 @@
 An 18-second launch film and seven still images for Redshift, drawn and scored entirely
 from code. 1920×1080, 60 fps, H.264 with stereo AAC sound.
 
-**Watch:** [Launch.mp4](Launch.mp4)
+**Watch:** [Launch.mp4](Launch.mp4) — on GitHub it also plays inline in the root [README](../README.md#launch-film).
 
 This is a **drawn reconstruction**, not a screen recording. The app window, the controls
 and the clip in the viewport are redrawn in Skia. No live app capture, no real user
@@ -104,7 +104,7 @@ python score.py                  # regenerate audio/score.wav
 python film.py sheet 0.1 2.4 6.0 9.6 12.6 15.0   # quick contact sheet in out/
 python film.py still 9.35 14.9   # full-size stills in out/
 python film.py photos            # README stills in stills/
-python film.py render            # out/picture.mp4 (H.264 CRF 15, 1080p60, bt709)
+python film.py render            # out/picture.mp4 (H.264 CRF 19, 1080p60, bt709)
 python film.py final             # Launch.mp4 (mux + loudness to -14.5 LUFS)
 ffmpeg -hide_banner -nostats -i Launch.mp4 -filter_complex ebur128=peak=true -f null -
 python tools/cinetic-studio/tempo.py Launch.mp4 --out out/pace.json --tail 1.2
@@ -130,9 +130,14 @@ original to this repository.
 - The SF Pro fonts were loaded from a local copy for rendering only and are not
   committed.
 - Checks that passed on the final file: 1920×1080, 60/1 fps, 1080 frames, H.264 High
-  yuv420p bt709, AAC stereo 48 kHz, 18.000 s, 10.8 MB; −14.5 LUFS integrated, true
-  peak −2.5 dBFS; `tempo.py` longest quiet run 2.3 s (limit ~2.5 s); audio non-silent
-  from 0.0 s, ticks at the press times, tail fades to silence.
+  yuv420p bt709, AAC stereo 48 kHz, 18.000 s, 6.6 MB (CRF 19 video, 320 kbps AAC);
+  −14.5 LUFS integrated, true peak −2.5 dBFS; `tempo.py` longest quiet run 2.3 s
+  (limit ~2.5 s); audio non-silent from 0.0 s, ticks at the press times, tail fades
+  to silence.
+- CRF 19 keeps the file at 6.3 MiB, under GitHub's 10 MB limit for inline video
+  attachments. The root README embeds the uploaded copy
+  (`user-attachments/assets/b09021f6-c085-4506-8b7d-3589cfa1d237`); that upload cannot
+  be deleted, so only upload a new cut when the film changes.
 - Colour, copy sizes and spacing were tuned against stills at 1920×1080, not on a
   reference display.
 - Very short flash of the end card fade (17.05–17.95 s) is intentional; audio fades over
